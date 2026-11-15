@@ -64,7 +64,10 @@ class _HelpFirstGroup(TyperGroup):
         return super().invoke(ctx)
 
 
-app = typer.Typer(help="Gmail to Markdown converter", cls=_HelpFirstGroup)
+app = typer.Typer(
+    help="Search, retrieve and export email, calendar events and files across accounts",
+    cls=_HelpFirstGroup,
+)
 
 # Add the version option to the main Typer app
 version_callback = typer.Option(
@@ -2035,9 +2038,7 @@ def main(
     ),
 ):
     """
-    Iobox - Email to Markdown Converter
-
-    Use commands to interact with your email provider and convert emails to Markdown.
+    Iobox - search, retrieve and export email, calendar events and files.
     """
     # Resolve the access mode (CLI flag > env var > default).
     if mode is not None:

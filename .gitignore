@@ -2,6 +2,8 @@
 token.json
 xtoken.json
 credentials.json
+.credentials.json
+client_secret*.json
 credentials2.json
 tokens/
 

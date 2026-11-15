@@ -1275,15 +1275,12 @@ class TestEmailToolsWorkspaceRouting:
         assert result["id"] == "sent-1"
         ws.email_providers[0].provider.send_message.assert_called_once()
 
-    def test_send_email_unknown_provider_raises(self):
+    def test_send_email_unknown_provider_returns_error(self):
         ws = _make_full_workspace()
         with patch(f"{MODULE}._get_workspace", return_value=ws):
-            try:
-                send_email("bob@example.com", "Hi", "Body", provider="nonexistent")
-            except ValueError as exc:
-                assert "nonexistent" in str(exc)
-            else:
-                raise AssertionError("expected ValueError")
+            result = send_email("bob@example.com", "Hi", "Body", provider="nonexistent")
+        assert "nonexistent" in result["error"]
+        ws.email_providers[0].provider.send_message.assert_not_called()
 
     def test_search_gmail_legacy_fallback(self):
         """No workspace + no provider → legacy _get_gmail_provider() path."""

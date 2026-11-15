@@ -10,6 +10,55 @@ from pathlib import Path
 
 import pytest
 
+# Captured at import, before any test patches HOME.
+_REAL_IOBOX_HOME = Path.home() / ".iobox"
+_REPO_TOKENS_DIR = Path(__file__).resolve().parent.parent / "tokens"
+
+# Legacy env vars that redirect credential/token lookups; a developer's shell
+# must not leak them into tests.
+_LEAKY_ENV_VARS = (
+    "CREDENTIALS_DIR",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GMAIL_TOKEN_FILE",
+    "IOBOX_ACCOUNT",
+    "IOBOX_PROVIDER",
+    "IOBOX_MODE",
+)
+
+
+def _snapshot(root: Path) -> list[str] | None:
+    if not root.exists():
+        return None
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _real_state_untouched():
+    """Fail the run if any test created/removed anything in real user state."""
+    before = {p: _snapshot(p) for p in (_REAL_IOBOX_HOME, _REPO_TOKENS_DIR)}
+    yield
+    for path, snap in before.items():
+        assert _snapshot(path) == snap, f"tests modified real state under {path}"
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path_factory, monkeypatch):
+    """Point HOME and every ~/.iobox path constant at a per-test temp dir."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    for var in _LEAKY_ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
+
+    import iobox.space_config as sc
+
+    iobox_home = home / ".iobox"
+    monkeypatch.setattr(sc, "IOBOX_HOME", iobox_home)
+    monkeypatch.setattr(sc, "WORKSPACES_DIR", iobox_home / "workspaces")
+    monkeypatch.setattr(sc, "TOKENS_DIR", iobox_home / "tokens")
+    monkeypatch.setattr(sc, "INDEXES_DIR", iobox_home / "indexes")
+    monkeypatch.setattr(sc, "ACTIVE_SPACE_FILE", iobox_home / "active_space")
+    return home
+
 
 @pytest.fixture
 def test_dir():

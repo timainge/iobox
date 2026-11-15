@@ -102,7 +102,7 @@ src/iobox/providers/
 
 - **`src/iobox/cli.py`**: Typer CLI — all commands route through provider interface; includes `space`, `events`, `files`, and `workspace` command groups
 - **`src/iobox/__main__.py`**: Package entry point — `python -m iobox` delegates to `cli.app()`
-- **`src/iobox/modes.py`**: Access mode definitions (readonly/standard/dangerous); `get_google_scopes()`, `get_microsoft_scopes()`
+- **`src/iobox/modes.py`**: Access mode definitions (readonly/standard/dangerous); `get_google_scopes()` (`get_microsoft_scopes()` lives in `providers/o365/auth.py`)
 - **`src/iobox/accounts.py`**: Active account name for token namespacing
 - **`src/iobox/utils.py`**: Filename generation and text slugifying (`create_markdown_filename`, `slugify_text`)
 - **`src/iobox/mcp_server.py`**: FastMCP server exposing iobox tools (workspace-aware)

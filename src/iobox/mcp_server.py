@@ -202,12 +202,12 @@ def _resolve_email_provider(
         slot = _find_email_slot(ws, provider)
         if slot is None:
             available = ", ".join(s.name for s in ws.email_providers)
-            raise ValueError(
+            raise ToolInputError(
                 f"Email provider '{provider}' not found in workspace. Available: {available}"
             )
         return slot.provider
     if provider is not None:
-        raise ValueError(
+        raise ToolInputError(
             "No active workspace; cannot route by provider name. "
             "Run `iobox space create` and `iobox space add google ACCOUNT --email ...` first."
         )
