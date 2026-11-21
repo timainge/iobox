@@ -636,3 +636,17 @@ class TestHelpOnBlockedCommands:
         )
         assert result.exit_code == 1
         assert "not allowed" in result.output
+
+
+class TestProviderErrorsAreClean:
+    def test_thread_not_found_is_an_error_not_a_traceback(self, tmp_path):
+        ws, p = _one()
+        p.get_thread.side_effect = RuntimeError("404 not found")
+        result = invoke(ws, ["email", "save", "--thread", "t1", "-o", str(tmp_path)])
+        assert result.exit_code == 1
+        assert "Could not fetch thread t1: 404 not found" in result.output
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+
+    def test_verbose_search_shows_thread(self):
+        ws, _ = _one([_email("m1")])
+        assert "Thread: t-m1" in invoke(ws, ["email", "search", "x", "--verbose"]).stdout

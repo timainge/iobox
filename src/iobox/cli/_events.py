@@ -78,6 +78,7 @@ def events_list(
             f"{format_datetime(ev.get('end')):<17} "
             f"{ev.get('slot', '')}"
         )
+        typer.echo(f"{'':<4}id: {ev.get('id', '')}")
 
 
 @app.command("get")

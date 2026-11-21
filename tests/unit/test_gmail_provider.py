@@ -421,7 +421,7 @@ class TestSendForwardDrafts:
         mock_list.return_value = [{"id": "d1"}, {"id": "d2"}]
         result = provider.list_drafts(max_results=5)
         mock_list.assert_called_once_with(provider._service, max_results=5)
-        assert len(result) == 2
+        assert [d["message_id"] for d in result] == ["d1", "d2"]  # same key as Outlook
 
     @patch("iobox.providers.google._sender.send_draft")
     def test_send_draft(self, mock_send, provider):

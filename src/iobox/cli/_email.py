@@ -169,7 +169,7 @@ def email_search(
         False, "--include-spam-trash", help="Include spam and trash"
     ),
     provider: str | None = provider_option(),
-    verbose: bool = typer.Option(False, "--verbose", help="Show labels for each result"),
+    verbose: bool = typer.Option(False, "--verbose", help="Show thread ID and labels"),
 ) -> None:
     """Search email across every account in the workspace (or one with --provider)."""
     ws = get_workspace(ctx)
@@ -192,6 +192,7 @@ def email_search(
         if snippet:
             typer.echo(f"   {snippet[:100]}{'…' if len(snippet) > 100 else ''}")
         if verbose:
+            typer.echo(f"   Thread: {email.get('thread_id') or '-'}")
             typer.echo(f"   Labels: {', '.join(email.get('labels') or []) or '-'}")
         typer.echo("")
 
@@ -249,7 +250,10 @@ def email_save(
 
     if thread is not None:
         slot = pick_slot(ws, "email", provider, "email save")
-        messages = [email_data_to_dict(m) for m in slot.provider.get_thread(thread)]
+        try:
+            messages = [email_data_to_dict(m) for m in slot.provider.get_thread(thread)]
+        except Exception as exc:
+            fail(f"Could not fetch thread {thread}: {exc}")
         subject = messages[0].get("subject", "thread") if messages else "thread"
         path = write_markdown(
             out_dir,
@@ -261,7 +265,10 @@ def email_save(
 
     if message_id is not None:
         slot = pick_slot(ws, "email", provider, "email save")
-        data = email_data_to_dict(slot.provider.get_email_content(message_id, content_type))
+        try:
+            data = email_data_to_dict(slot.provider.get_email_content(message_id, content_type))
+        except Exception as exc:
+            fail(f"Could not fetch {message_id}: {exc}")
         saved_path = save_email_to_markdown(data, convert_email_to_markdown(data), out_dir)
         typer.echo(f"Saved email to {saved_path}")
         if attachments and data.get("attachments"):

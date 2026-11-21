@@ -57,6 +57,7 @@ def files_list(
             f"{(f.get('mime_type') or '')[:30]:<30} "
             f"{f.get('slot', '')}"
         )
+        typer.echo(f"{'':<4}id: {f.get('id', '')}")
 
 
 @app.command("get")

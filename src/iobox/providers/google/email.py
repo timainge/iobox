@@ -311,8 +311,11 @@ class GmailProvider(EmailProvider):
         return result
 
     def list_drafts(self, max_results: int = 10) -> list[dict[str, Any]]:
-        """Return a list of draft summaries (id, subject, snippet)."""
-        return _sender.list_drafts(self._svc, max_results=max_results)
+        """Return draft summaries: ``message_id`` (the draft ID), subject, snippet."""
+        return [
+            {"message_id": d["id"], **d}
+            for d in _sender.list_drafts(self._svc, max_results=max_results)
+        ]
 
     def send_draft(self, draft_id: str) -> dict[str, Any]:
         """Send an existing draft; ``message_id`` is the id of the sent message."""

@@ -2,16 +2,19 @@
 """
 Cleanup script for iobox live integration tests.
 
-Searches for emails and drafts with the test subject tag [iobox-test-]
-and permanently deletes them using the Gmail API.
+Trashes messages and deletes drafts whose subject carries the test tag
+``[iobox-test-`` on the Gmail account the live tests used (the same
+``IOBOX_HOME`` / ``IOBOX_LIVE_SLOT`` as ``run_tests.py``).
 
 Usage:
-    python tests/live/cleanup.py
+    IOBOX_HOME=~/kimchi.iobox IOBOX_LIVE_SLOT=tim.ainge-gmail python tests/live/cleanup.py
 """
 
+import os
 import sys
 
-from iobox.providers.google.auth import get_gmail_service
+from iobox.auth_policy import set_interactive_auth
+from iobox.workspace import load_workspace
 
 TAG_PATTERN = "iobox-test-"
 QUERY = f"subject:{TAG_PATTERN}"
@@ -109,11 +112,14 @@ def main():
     print(f"Searching for messages/drafts matching: {QUERY}")
     print()
 
+    set_interactive_auth(False)
     try:
-        service = get_gmail_service()
+        slot = load_workspace().slot("email", os.environ.get("IOBOX_LIVE_SLOT"))
+        service = slot.provider._auth.get_service("gmail", "v1")
     except Exception as e:
-        print(f"Error: Could not authenticate: {e}")
+        print(f"Error: {e}")
         sys.exit(1)
+    print(f"Account slot: {slot.name}")
 
     print("Cleaning up messages...")
     msg_count = cleanup_messages(service)
