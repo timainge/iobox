@@ -39,14 +39,8 @@ def _full(mid: str, subject: str = "Hello") -> dict:
     return {**_email(mid, subject), "body": "<p>Body</p>", "content_type": "text/html"}
 
 
-class _Gmail(MagicMock):
-    """Mock email provider recognised by the workspace as Gmail."""
-
-    PROVIDER_ID = "gmail"
-
-
-def _provider(results: list[dict] | None = None, cls: type = MagicMock) -> MagicMock:
-    p = cls()
+def _provider(results: list[dict] | None = None) -> MagicMock:
+    p = MagicMock()
     p.search_emails.return_value = results or []
     p.get_email_content.side_effect = lambda mid, *_a, **_k: _full(mid)
     p.batch_get_emails.side_effect = lambda ids, **_k: [_full(i) for i in ids]
@@ -521,30 +515,12 @@ class TestTrash:
         invoke(ws, ["email", "trash", "-q", "from:x", "-y"])
         assert p.search_emails.call_args[0][0].include_spam_trash is False
 
-    def test_untrash_scopes_gmail_query_to_trash(self):
-        p = _provider([_email("m1")], cls=_Gmail)
-        ws = _ws(("g", p, "standard"))
+    def test_untrash_batch_searches_only_the_trash(self):
+        ws, p = _one([_email("m1")])
         invoke(ws, ["email", "untrash", "-q", "from:x", "-y"])
         q = p.search_emails.call_args[0][0]
-        assert q.text == "in:trash from:x"
-        assert q.include_spam_trash is True
+        assert (q.text, q.in_trash, q.include_spam_trash) == ("from:x", True, True)
         p.untrash.assert_called_once_with("m1")
-
-    @pytest.mark.parametrize("text", ["in:anywhere from:x", "(in:spam)"])
-    def test_untrash_keeps_explicit_in_operator(self, text):
-        p = _provider([], cls=_Gmail)
-        invoke(_ws(("g", p, "standard")), ["email", "untrash", "-q", text, "-y"])
-        assert p.search_emails.call_args[0][0].text == text
-
-    def test_untrash_domain_operator_is_not_in_operator(self):
-        p = _provider([], cls=_Gmail)
-        invoke(_ws(("g", p, "standard")), ["email", "untrash", "-q", "domain:x.com", "-y"])
-        assert p.search_emails.call_args[0][0].text == "in:trash domain:x.com"
-
-    def test_untrash_non_gmail_query_untouched(self):
-        ws, p = _one([])
-        invoke(ws, ["email", "untrash", "-q", "from:x", "-y"])
-        assert p.search_emails.call_args[0][0].text == "from:x"
 
 
 # ── Access modes ──────────────────────────────────────────────────────────────

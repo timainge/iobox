@@ -571,3 +571,19 @@ class TestLazyService:
         p.get_profile()
         auth.get_service.assert_called_once_with("gmail", "v1")
         assert p._service is auth.get_service.return_value
+
+
+class TestTrashScope:
+    @pytest.mark.parametrize(
+        "query, expected",
+        [
+            (EmailQuery(text="from:x", in_trash=True), "in:trash from:x"),
+            (EmailQuery(text="in:anywhere from:x", in_trash=True), "in:anywhere from:x"),
+            (EmailQuery(text="(in:spam)", in_trash=True), "(in:spam)"),
+            (EmailQuery(text="domain:x.com", in_trash=True), "in:trash domain:x.com"),
+            (EmailQuery(raw_query="from:x", in_trash=True), "in:trash from:x"),
+            (EmailQuery(text="from:x"), "from:x"),
+        ],
+    )
+    def test_in_trash_adds_operator_unless_present(self, provider, query, expected):
+        assert provider._build_gmail_query(query) == expected

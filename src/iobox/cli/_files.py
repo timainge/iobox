@@ -122,7 +122,7 @@ def files_delete(
     yes: bool = yes_option(),
     provider: str | None = provider_option(),
 ) -> None:
-    """Delete a file (to the trash by default; OneDrive deletes are always permanent)."""
+    """Delete a file (to the trash / recycle bin unless permanent)."""
     slot = pick_slot(get_workspace(ctx), "file", provider, "files delete")
     action = "Permanently delete" if permanent else "Trash"
     confirm(f"{action} file '{file_id}' on {slot.name}?", yes)

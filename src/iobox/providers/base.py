@@ -89,6 +89,9 @@ class EmailQuery:
     max_results: int = 100
     include_spam_trash: bool = False
     raw_query: str | None = None
+    #: Only messages in the trash (Gmail TRASH / Outlook Deleted Items) — used
+    #: to find messages to restore.
+    in_trash: bool = False
 
 
 class EmailProvider(ABC):
@@ -578,8 +581,8 @@ class FileProvider(ABC):
     def delete_file(self, file_id: str, *, permanent: bool = False) -> None:
         """Move file to trash (default) or permanently delete (permanent=True).
 
-        OneDrive does not support trash — always permanent.
-        Requires mode='standard'.
+        OneDrive moves items to the recycle bin; ``permanent`` needs OneDrive
+        for Business. The provider refuses writes in ``readonly`` mode.
         """
         ...
 

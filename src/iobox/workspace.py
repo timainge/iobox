@@ -265,12 +265,8 @@ class Workspace:
         providers: list[str] | None = None,
         tags: list[str] | None = None,
         max_workers: int = 4,
-        query_for: Callable[[ProviderSlot, Any], Any] | None = None,
     ) -> tuple[list[Any], dict[str, str]]:
         """Call ``fn_name(query)`` on each matching slot in parallel.
-
-        *query_for*, if given, maps ``(slot, query)`` to the query actually
-        sent to that slot (e.g. to add a provider-specific operator).
 
         Returns ``(results, errors)``. Each result is a shallow copy of the
         provider's dict with ``"slot"`` set to the slot name (and
@@ -291,7 +287,7 @@ class Workspace:
 
         def call_slot(slot: ProviderSlot) -> list[Any]:
             method = getattr(slot.provider, fn_name)
-            return list(method(query_for(slot, query) if query_for else query))
+            return list(method(query))
 
         with ThreadPoolExecutor(max_workers=min(max_workers, len(active_slots))) as ex:
             future_to_slot = {ex.submit(call_slot, slot): slot for slot in active_slots}
@@ -365,30 +361,14 @@ class Workspace:
         query: EmailQuery,
         providers: list[str] | None = None,
     ) -> list[EmailData]:
-        """Like :meth:`search_emails`, but searching the trash (for restoring).
+        """Like :meth:`search_emails`, but only messages in the trash (for restoring).
 
-        Gmail only searches TRASH when the query says ``in:trash``, so that
-        operator is added for Gmail slots unless the query already has an
-        ``in:`` operator. Spam/trash are included for every slot.
+        Sets ``EmailQuery.in_trash``: Gmail scopes the query to ``in:trash``
+        (unless it has its own ``in:`` operator), Outlook to Deleted Items.
         """
-        base = dataclasses.replace(query, include_spam_trash=True)
-
-        def for_slot(slot: ProviderSlot, q: EmailQuery) -> EmailQuery:
-            text = q.raw_query or q.text or ""
-            if _provider_id_for(slot.provider) != "gmail" or _IN_OPERATOR.search(text):
-                return q
-            trash_text = f"in:trash {text}".strip()
-            if q.raw_query:
-                return dataclasses.replace(q, raw_query=trash_text)
-            return dataclasses.replace(q, text=trash_text)
-
-        self.last_errors = {}
-        results, errors = self._fan_out(
-            self.email_providers, "search_emails", base, providers, query_for=for_slot
+        return self.search_emails(
+            dataclasses.replace(query, include_spam_trash=True, in_trash=True), providers
         )
-        self.last_errors = errors
-        ordered = sort_by_date(results, lambda m: m.get("date"))
-        return _cap(ordered, query.max_results)
 
     def list_events(
         self,
@@ -710,10 +690,6 @@ def load_workspace(name: str | None = None, credentials_dir: str | None = None) 
 
 
 # ── Email actions (shared by the CLI and MCP server) ──────────────────────────
-
-# A Gmail ``in:`` / ``-in:`` operator (``in:trash``, ``in:anywhere`` ...), but
-# not words that merely end in "in" such as ``domain:``.
-_IN_OPERATOR = re.compile(r"(?:^|[\s(])-?in:", re.IGNORECASE)
 
 
 def apply_label_actions(

@@ -344,7 +344,7 @@ def delete_file(
     provider: str | None = None,
     workspace: str | None = None,
 ) -> dict:
-    """Delete a file (to the trash by default; OneDrive deletes are always permanent).
+    """Delete a file (to the trash / recycle bin unless permanent).
 
     Args:
         file_id: File ID.

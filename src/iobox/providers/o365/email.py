@@ -388,8 +388,27 @@ class OutlookProvider(EmailProvider):
             self._spam_trash_ids = result
         return result
 
+    def _deleted_items_id(self) -> str | None:
+        """Return (and cache) the id of the Deleted Items folder, or None if unresolvable."""
+        if getattr(self, "_deleted_items", None):
+            return self._deleted_items
+        try:
+            resp = self._acct.con.get(
+                self._mb.build_url("/mailFolders/deleteditems"), params={"$select": "id"}
+            )
+            folder_id = resp.json().get("id") if resp else None
+        except Exception as exc:
+            logger.warning("Could not resolve Outlook folder 'deleteditems': %s", exc)
+            return None
+        self._deleted_items: str | None = str(folder_id) if folder_id else None
+        return self._deleted_items
+
     def _build_outlook_filter(
-        self, query: EmailQuery, exclude_folder_ids: frozenset[str] = frozenset()
+        self,
+        query: EmailQuery,
+        exclude_folder_ids: frozenset[str] = frozenset(),
+        *,
+        only_folder_id: str | None = None,
     ) -> Any | None:
         """Build an OData ``$filter`` with python-o365's ``QueryBuilder``.
 
@@ -441,6 +460,8 @@ class OutlookProvider(EmailProvider):
 
         for folder_id in sorted(exclude_folder_ids):
             parts.append(qb.unequal("parentFolderId", _odata_str(folder_id)))
+        if only_folder_id:
+            parts.append(qb.equals("parentFolderId", _odata_str(only_folder_id)))
 
         if not parts:
             return None
@@ -526,7 +547,14 @@ class OutlookProvider(EmailProvider):
         All folders are searched; Deleted Items and Junk Email are excluded
         unless ``query.include_spam_trash`` is set.
         """
-        excluded = frozenset() if query.include_spam_trash else self._spam_trash_folder_ids()
+        trash_only: str | None = None
+        if query.in_trash:
+            trash_only = self._deleted_items_id()
+            if not trash_only:
+                raise RuntimeError("Could not resolve the Outlook Deleted Items folder.")
+            excluded: frozenset[str] = frozenset()
+        else:
+            excluded = frozenset() if query.include_spam_trash else self._spam_trash_folder_ids()
         limit = query.max_results
         batch: int | None = None
         match_fields = False  # apply is_unread / label client-side
@@ -539,13 +567,13 @@ class OutlookProvider(EmailProvider):
             match_fields = not query.raw_query and (
                 query.is_unread is not None or bool(query.label)
             )
-            if match_fields or excluded:
+            if match_fields or excluded or trash_only:
                 # Over-fetch: page through results until max_results matches
                 # are found or a bounded number of candidates is examined.
                 limit = max(_CLIENT_FILTER_FETCH, query.max_results * 5)
                 batch = min(max(query.max_results * 2, 50), 999)
         else:
-            f = self._build_outlook_filter(query, excluded)
+            f = self._build_outlook_filter(query, excluded, only_folder_id=trash_only)
             params = dict(f.as_params()) if f is not None else {}
             params["$select"] = _SEARCH_SELECT
             q = _ParamsQuery(params)
@@ -556,6 +584,8 @@ class OutlookProvider(EmailProvider):
             # The $filter path excludes these folders server-side as well;
             # re-checking is free and guards against Graph ignoring it.
             if excluded and msg.folder_id in excluded:
+                continue
+            if trash_only and msg.folder_id != trash_only:
                 continue
             if match_fields and not self._client_side_match(msg, query):
                 continue

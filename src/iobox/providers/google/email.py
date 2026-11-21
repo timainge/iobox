@@ -13,6 +13,7 @@ No direct Gmail API calls are made in this file.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from iobox.providers.base import AttachmentInfo, EmailData, EmailProvider, EmailQuery
@@ -20,6 +21,18 @@ from iobox.providers.google import _retrieval, _search, _sender
 from iobox.providers.google.auth import GoogleAuth
 
 logger = logging.getLogger(__name__)
+
+
+# A Gmail ``in:`` / ``-in:`` operator (``in:trash``, ``in:anywhere`` ...), but
+# not words that merely end in "in" such as ``domain:``.
+_IN_OPERATOR = re.compile(r"(?:^|[\s(])-?in:", re.IGNORECASE)
+
+
+def _with_trash_scope(q: str, in_trash: bool) -> str:
+    """Prefix ``in:trash`` when *in_trash*, unless *q* already has an ``in:`` operator."""
+    if not in_trash or _IN_OPERATOR.search(q):
+        return q
+    return f"in:trash {q}".strip()
 
 
 def _write_result(raw: dict[str, Any], status: str) -> dict[str, Any]:
@@ -76,7 +89,7 @@ class GmailProvider(EmailProvider):
             Gmail ``q=`` query string (may be empty string).
         """
         if query.raw_query:
-            return query.raw_query
+            return _with_trash_scope(query.raw_query, query.in_trash)
 
         parts: list[str] = []
 
@@ -103,7 +116,7 @@ class GmailProvider(EmailProvider):
         if query.label:
             parts.append(f"label:{query.label}")
 
-        return " ".join(parts)
+        return _with_trash_scope(" ".join(parts), query.in_trash)
 
     def _to_email_data(self, raw: dict[str, Any]) -> EmailData:
         """Normalise a Gmail module result dict into an :class:`EmailData` TypedDict.

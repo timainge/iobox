@@ -289,6 +289,19 @@ class TestSpamTrashExclusion:
         assert len(pages) >= 2  # followed @odata.nextLink past the excluded hits
         assert all("$search" in p.params for p in pages)
 
+    def test_in_trash_filter_path_only_deleted_items(self) -> None:
+        provider = make_outlook_provider(_spam_trash_tenant())
+        tenant = provider.tenant  # type: ignore[attr-defined]
+        results = provider.search_emails(EmailQuery(max_results=50, in_trash=True))
+        assert {r["message_id"] for r in results} == {"trash-0", "trash-1", "trash-2"}
+        f = tenant.graph.last("GET", r"/me/messages").params["$filter"]
+        assert f == f"parentFolderId eq '{WELL_KNOWN_FOLDER_IDS['deleteditems']}'"
+
+    def test_in_trash_search_path_filters_client_side(self) -> None:
+        provider = make_outlook_provider(_spam_trash_tenant())
+        results = provider.search_emails(EmailQuery(text="hello", max_results=50, in_trash=True))
+        assert {r["message_id"] for r in results} == {"trash-0", "trash-1", "trash-2"}
+
     def test_over_fetch_is_capped(self) -> None:
         provider = make_outlook_provider(_spam_trash_tenant(n_trash=400, n_junk=0, n_inbox=2))
         tenant = provider.tenant  # type: ignore[attr-defined]
