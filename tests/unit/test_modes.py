@@ -10,6 +10,9 @@ from iobox.modes import (
     SCOPES_BY_MODE,
     AccessMode,
     get_mode_from_env,
+    mode_allows,
+    required_mode,
+    tier_for_mode,
 )
 
 
@@ -49,44 +52,46 @@ class TestCliCommandsByMode:
             CLI_COMMANDS_BY_MODE[AccessMode.standard] < CLI_COMMANDS_BY_MODE[AccessMode.dangerous]
         )
 
-    def test_readonly_allows_search_and_save(self):
+    def test_readonly_allows_reads_and_groups(self):
         cmds = CLI_COMMANDS_BY_MODE[AccessMode.readonly]
-        assert "search" in cmds
-        assert "save" in cmds
-        assert "auth-status" in cmds
-        assert "version" in cmds
-        assert "draft-list" in cmds
+        for cmd in (
+            "version",
+            "search",
+            "space",
+            "email",
+            "email search",
+            "email save",
+            "email draft",
+            "email draft list",
+            "events list",
+            "files get",
+        ):
+            assert cmd in cmds, cmd
 
-    def test_readonly_blocks_send_and_trash(self):
-        cmds = CLI_COMMANDS_BY_MODE[AccessMode.readonly]
-        assert "send" not in cmds
-        assert "trash" not in cmds
-        assert "forward" not in cmds
-        assert "label" not in cmds
+    @pytest.mark.parametrize(
+        "cmd, lowest",
+        [
+            ("email label", AccessMode.standard),
+            ("email untrash", AccessMode.standard),
+            ("email draft create", AccessMode.standard),
+            ("events rsvp", AccessMode.standard),
+            ("files upload", AccessMode.standard),
+            ("email send", AccessMode.dangerous),
+            ("email forward", AccessMode.dangerous),
+            ("email trash", AccessMode.dangerous),
+            ("email draft send", AccessMode.dangerous),
+            ("events delete", AccessMode.dangerous),
+            ("files delete", AccessMode.dangerous),
+        ],
+    )
+    def test_lowest_mode_per_write_command(self, cmd, lowest):
+        assert required_mode(cmd, CLI_COMMANDS_BY_MODE) is lowest
 
-    def test_standard_allows_drafts_and_label(self):
-        cmds = CLI_COMMANDS_BY_MODE[AccessMode.standard]
-        assert "draft-create" in cmds
-        assert "draft-delete" in cmds
-        assert "label" in cmds
-
-    def test_draft_send_requires_dangerous(self):
-        assert "draft-send" not in CLI_COMMANDS_BY_MODE[AccessMode.standard]
-        assert "draft-send" in CLI_COMMANDS_BY_MODE[AccessMode.dangerous]
-
-    def test_standard_blocks_send_forward_trash(self):
-        cmds = CLI_COMMANDS_BY_MODE[AccessMode.standard]
-        assert "send" not in cmds
-        assert "forward" not in cmds
-        assert "trash" not in cmds
-
-    def test_dangerous_allows_everything(self):
+    def test_legacy_top_level_commands_are_gone(self):
         cmds = CLI_COMMANDS_BY_MODE[AccessMode.dangerous]
-        assert "send" in cmds
-        assert "forward" in cmds
-        assert "trash" in cmds
-        assert "label" in cmds
-        assert "search" in cmds
+        assert (
+            not {"send", "save", "label", "trash", "auth-status", "draft-send", "workspace"} & cmds
+        )
 
 
 class TestMcpToolsByMode:
@@ -98,20 +103,48 @@ class TestMcpToolsByMode:
 
     def test_readonly_has_search_and_get(self):
         tools = MCP_TOOLS_BY_MODE[AccessMode.readonly]
-        assert "search_gmail" in tools
-        assert "get_email" in tools
-        assert "check_auth" in tools
+        assert {"search_emails", "get_email", "auth_status", "search_workspace"} <= tools
 
-    def test_readonly_excludes_send(self):
+    def test_readonly_excludes_writes(self):
         tools = MCP_TOOLS_BY_MODE[AccessMode.readonly]
-        assert "send_email" not in tools
-        assert "trash_gmail" not in tools
+        assert not {"send_email", "trash_email", "modify_labels", "untrash_email"} & tools
 
-    def test_dangerous_includes_all(self):
-        tools = MCP_TOOLS_BY_MODE[AccessMode.dangerous]
-        assert "send_email" in tools
-        assert "trash_gmail" in tools
-        assert "forward_gmail" in tools
+    def test_dangerous_only(self):
+        standard = MCP_TOOLS_BY_MODE[AccessMode.standard]
+        dangerous = MCP_TOOLS_BY_MODE[AccessMode.dangerous]
+        for tool in (
+            "send_email",
+            "send_draft",
+            "forward_email",
+            "trash_email",
+            "delete_file",
+            "delete_event",
+        ):
+            assert tool in dangerous and tool not in standard, tool
+
+
+class TestModeHelpers:
+    @pytest.mark.parametrize(
+        "granted, required, ok",
+        [
+            ("readonly", "readonly", True),
+            ("readonly", "standard", False),
+            ("standard", "readonly", True),
+            ("standard", "dangerous", False),
+            ("dangerous", "standard", True),
+            (AccessMode.dangerous, AccessMode.dangerous, True),
+        ],
+    )
+    def test_mode_allows(self, granted, required, ok):
+        assert mode_allows(granted, required) is ok
+
+    def test_required_mode_unknown_is_none(self):
+        assert required_mode("nope", CLI_COMMANDS_BY_MODE) is None
+
+    def test_tier_for_mode(self):
+        assert tier_for_mode("readonly") == "readonly"
+        assert tier_for_mode("standard") == "standard"
+        assert tier_for_mode("dangerous") == "standard"
 
 
 class TestGetModeFromEnv:

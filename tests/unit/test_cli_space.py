@@ -15,7 +15,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from typer.testing import CliRunner
 
-from iobox.cli import _resolve_slot, app
+from iobox.cli import app
+from iobox.cli._space import _resolve_entry as _resolve_slot
 
 runner = CliRunner()
 
@@ -45,16 +46,13 @@ def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def mock_google_auth() -> Any:
     """Return a patcher that makes GoogleAuth.get_credentials() a no-op."""
-    with patch("iobox.cli._authenticate_service_entry") as mock:
+    with patch("iobox.cli._space._authenticate_service_entry") as mock:
         mock.return_value = None
         yield mock
 
 
 def _invoke(*args: str) -> Any:
-    """Invoke the CLI with a mocked provider to avoid real provider init."""
-    with patch("iobox.cli.get_provider") as mock_prov:
-        mock_prov.return_value = MagicMock()
-        return runner.invoke(app, list(args))
+    return runner.invoke(app, list(args))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -198,7 +196,7 @@ class TestSpaceAdd:
         _invoke("space", "create", "personal")
         result = _invoke("space", "add", "google", "tim@gmail.com", "--email")
         assert result.exit_code == 0
-        assert "authenticated" in result.output
+        assert "signed in" in result.output
         mock_google_auth.assert_called_once()
 
     def test_add_gmail_with_calendar_and_drive(self, mock_google_auth: Any) -> None:
@@ -220,7 +218,7 @@ class TestSpaceAdd:
         _invoke("space", "create", "personal")
         result = _invoke("space", "add", "o365", "corp@company.com", "--email")
         assert result.exit_code == 0
-        assert "authenticated" in result.output
+        assert "signed in" in result.output
 
     def test_add_outlook_with_drive_fails(self) -> None:
         _invoke("space", "create", "personal")
@@ -233,13 +231,13 @@ class TestSpaceAdd:
             "--drive",
         )
         assert result.exit_code != 0
-        assert "Drive" in result.output
+        assert "--drive" in result.output
 
     def test_add_no_scopes_fails(self) -> None:
         _invoke("space", "create", "personal")
         result = _invoke("space", "add", "google", "tim@gmail.com")
         assert result.exit_code != 0
-        assert "scope" in result.output.lower()
+        assert "--email, --calendar, --drive" in result.output
 
     def test_add_unknown_service_fails(self) -> None:
         _invoke("space", "create", "personal")
@@ -292,7 +290,9 @@ class TestSpaceAdd:
 
     def test_add_auth_failure_does_not_save(self) -> None:
         _invoke("space", "create", "personal")
-        with patch("iobox.cli._authenticate_service_entry", side_effect=Exception("auth error")):
+        with patch(
+            "iobox.cli._space._authenticate_service_entry", side_effect=Exception("auth error")
+        ):
             result = _invoke("space", "add", "google", "tim@gmail.com", "--email")
 
         assert result.exit_code != 0
@@ -344,7 +344,7 @@ class TestSpaceLogin:
 
         result = _invoke("space", "login", "1")
         assert result.exit_code == 0
-        assert "Authenticated" in result.output
+        assert "Signed in" in result.output
         mock_google_auth.assert_called_once()
 
     def test_login_by_slug(self, mock_google_auth: Any) -> None:
@@ -492,36 +492,6 @@ class TestSlotResolution:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TestAuthStatusDeprecation
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-class TestAuthStatusDeprecation:
-    def test_auth_status_shows_deprecation_note(self) -> None:
-        with (
-            patch("iobox.cli.get_provider") as mock_prov,
-            patch(
-                "iobox.providers.google.auth.check_auth_status",
-                return_value={
-                    "authenticated": False,
-                    "credentials_file_exists": False,
-                    "token_file_exists": False,
-                    "credentials_path": "/tmp/creds.json",
-                    "token_path": "/tmp/token.json",
-                },
-            ),
-            patch(
-                "iobox.providers.google.auth.get_gmail_service",
-                side_effect=Exception("no auth"),
-            ),
-        ):
-            mock_prov.return_value = MagicMock()
-            result = runner.invoke(app, ["auth-status"])
-        assert "deprecated" in result.output.lower()
-        assert "space status" in result.output
-
-
-# ─────────────────────────────────────────────────────────────────────────────
 # TestAuthenticatedAccountVerification
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -541,32 +511,32 @@ class TestAuthenticatedAccountVerification:
         )
 
     def test_matching_account_passes(self) -> None:
-        from iobox.cli import _verify_authenticated_account
+        from iobox.cli._space import _verify_authenticated_account
 
         entry = self._make_entry("tim@gmail.com")
         # Should not raise.
         _verify_authenticated_account(entry, "tim@gmail.com")
 
     def test_match_is_case_insensitive(self) -> None:
-        from iobox.cli import _verify_authenticated_account
+        from iobox.cli._space import _verify_authenticated_account
 
         entry = self._make_entry("Tim@Gmail.com")
         _verify_authenticated_account(entry, "tim@gmail.com")
 
     def test_mismatch_raises_and_deletes_token(self) -> None:
-        from iobox.cli import _verify_authenticated_account
+        from iobox.cli._space import _verify_authenticated_account
 
         entry = self._make_entry("tim@gmail.com")
-        with patch("iobox.cli._delete_token_files") as mock_delete:
+        with patch("iobox.cli._space._delete_token_files") as mock_delete:
             with pytest.raises(ValueError, match="does not match"):
                 _verify_authenticated_account(entry, "someone-else@gmail.com")
         mock_delete.assert_called_once_with(entry)
 
     def test_undeterminable_account_warns_and_proceeds(self) -> None:
-        from iobox.cli import _verify_authenticated_account
+        from iobox.cli._space import _verify_authenticated_account
 
         entry = self._make_entry("tim@gmail.com")
-        with patch("iobox.cli._delete_token_files") as mock_delete:
+        with patch("iobox.cli._space._delete_token_files") as mock_delete:
             # None email → cannot verify → must not raise or delete.
             _verify_authenticated_account(entry, None)
         mock_delete.assert_not_called()
@@ -578,7 +548,7 @@ class TestAuthenticatedAccountVerification:
         with (
             patch("iobox.providers.google.auth.GoogleAuth", return_value=fake_auth),
             patch(
-                "iobox.cli._google_authenticated_email",
+                "iobox.cli._space._google_authenticated_email",
                 return_value="wrong@gmail.com",
             ),
         ):
@@ -599,7 +569,7 @@ class TestAuthenticatedAccountVerification:
         with (
             patch("iobox.providers.google.auth.GoogleAuth", return_value=fake_auth),
             patch(
-                "iobox.cli._google_authenticated_email",
+                "iobox.cli._space._google_authenticated_email",
                 return_value="tim@gmail.com",
             ),
         ):
@@ -615,7 +585,7 @@ class TestAuthenticatedAccountVerification:
 
     def test_o365_auth_uses_workspace_token_location_and_scopes(self) -> None:
         import iobox.space_config as sc
-        from iobox.cli import _authenticate_service_entry
+        from iobox.cli._space import _authenticate_service_entry
         from iobox.space_config import ServiceEntry
 
         entry = ServiceEntry(
@@ -627,7 +597,7 @@ class TestAuthenticatedAccountVerification:
         )
         with (
             patch("iobox.providers.o365.auth.MicrosoftAuth") as mock_auth_cls,
-            patch("iobox.cli._o365_authenticated_email", return_value="corp@company.com"),
+            patch("iobox.cli._space._o365_authenticated_email", return_value="corp@company.com"),
         ):
             _authenticate_service_entry(entry)
 
@@ -639,7 +609,7 @@ class TestAuthenticatedAccountVerification:
         mock_auth_cls.return_value.get_account.assert_called_once()
 
     def test_google_email_probe_uses_gmail_profile(self) -> None:
-        from iobox.cli import _google_authenticated_email
+        from iobox.cli._space import _google_authenticated_email
 
         auth = MagicMock()
         auth.get_service.return_value.users.return_value.getProfile.return_value.execute.return_value = {  # noqa: E501
@@ -648,7 +618,7 @@ class TestAuthenticatedAccountVerification:
         assert _google_authenticated_email(auth, ["email"]) == "probed@gmail.com"
 
     def test_google_email_probe_falls_back_to_drive(self) -> None:
-        from iobox.cli import _google_authenticated_email
+        from iobox.cli._space import _google_authenticated_email
 
         auth = MagicMock()
         auth.get_service.return_value.about.return_value.get.return_value.execute.return_value = {
@@ -657,7 +627,7 @@ class TestAuthenticatedAccountVerification:
         assert _google_authenticated_email(auth, ["drive"]) == "drive-user@gmail.com"
 
     def test_google_email_probe_returns_none_on_error(self) -> None:
-        from iobox.cli import _google_authenticated_email
+        from iobox.cli._space import _google_authenticated_email
 
         auth = MagicMock()
         auth.get_service.side_effect = RuntimeError("api down")
@@ -725,3 +695,87 @@ class TestO365Logout:
         assert result.exit_code == 0
         assert not readonly.exists()
         assert standard.exists()
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Modes, --space and logout
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class TestSpaceModes:
+    def _space_with_gmail(self, mock_google_auth: Any, *extra: str) -> None:
+        _invoke("space", "create", "personal")
+        result = _invoke("space", "add", "google", "tim@gmail.com", "--email", *extra)
+        assert result.exit_code == 0, result.output
+
+    def test_add_with_mode_dangerous(self, mock_google_auth: Any) -> None:
+        self._space_with_gmail(mock_google_auth, "--mode", "dangerous")
+        from iobox.space_config import load_space
+
+        assert load_space("personal").services[0].mode == "dangerous"
+
+    def test_add_rejects_unknown_mode(self, mock_google_auth: Any) -> None:
+        _invoke("space", "create", "personal")
+        result = _invoke("space", "add", "google", "tim@gmail.com", "--email", "--mode", "god")
+        assert result.exit_code == 1
+        assert "Invalid mode" in result.output
+        mock_google_auth.assert_not_called()
+
+    def test_mode_change_same_tier_needs_no_login(self, mock_google_auth: Any) -> None:
+        self._space_with_gmail(mock_google_auth)
+        result = _invoke("space", "mode", "tim-gmail", "dangerous")
+        assert result.exit_code == 0, result.output
+        assert "standard → dangerous" in result.output
+        assert "space login" not in result.output
+
+    def test_mode_change_across_tiers_says_to_sign_in(self, mock_google_auth: Any) -> None:
+        self._space_with_gmail(mock_google_auth)
+        result = _invoke("space", "mode", "1", "readonly")
+        assert "iobox space login 1" in result.output
+        from iobox.space_config import load_space
+
+        assert load_space("personal").services[0].mode == "readonly"
+
+    def test_status_lists_slot_mode_and_sign_in_hint(self, mock_google_auth: Any) -> None:
+        self._space_with_gmail(mock_google_auth)
+        result = _invoke("space", "status")
+        assert "google:tim@gmail.com" in result.output
+        assert "tim-gmail" in result.output
+        assert "not signed in" in result.output
+        assert "iobox space login N" in result.output
+        assert "credentials.json" in result.output
+
+    def test_global_space_option_targets_another_space(self, mock_google_auth: Any) -> None:
+        _invoke("space", "create", "personal")
+        _invoke("space", "create", "work")
+        result = _invoke("--space", "work", "space", "add", "google", "me@corp.com", "--email")
+        assert result.exit_code == 0, result.output
+        from iobox.space_config import load_space
+
+        assert [s.account for s in load_space("work").services] == ["me@corp.com"]
+        assert load_space("personal").services == []
+
+    def test_logout_removes_legacy_microsoft_tokens(self, mock_google_auth: Any) -> None:
+        import iobox.space_config as sc
+
+        _invoke("space", "create", "personal")
+        _invoke("space", "add", "o365", "corp@company.com", "--email")
+        base = sc.TOKENS_DIR / "corp@company.com"
+        base.mkdir(parents=True)
+        for name in ("microsoft_token_standard.txt", "o365_token.txt"):
+            (base / name).write_text("{}")
+        result = _invoke("space", "logout", "1")
+        assert "Token deleted" in result.output
+        assert list(base.iterdir()) == []
+
+    def test_sign_in_is_interactive_only_inside_login(self) -> None:
+        from iobox.auth_policy import interactive_auth_allowed
+        from iobox.cli import _space
+
+        seen: list[bool] = []
+        with patch.object(
+            _space, "_sign_in", side_effect=lambda e: seen.append(interactive_auth_allowed())
+        ):
+            _space._authenticate_service_entry(MagicMock())
+        assert seen == [True]
+        assert interactive_auth_allowed() is False

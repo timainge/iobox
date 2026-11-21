@@ -1,7 +1,7 @@
 """
 Unit tests for workspace-centric CLI commands.
 
-Tests events, files, and workspace command groups added in task-010.
+Tests the events and files command groups.
 Uses Typer's CliRunner with patched Workspace to avoid real API calls.
 """
 
@@ -75,13 +75,13 @@ def _make_ws(
         cal_provider = MagicMock()
         cal_provider.list_events.return_value = events
         cal_provider.get_event.return_value = events[0] if events else _mock_event()
-        ws.calendar_providers = [ProviderSlot(name="gcal", provider=cal_provider)]
+        ws.calendar_providers = [ProviderSlot(name="gcal", provider=cal_provider, mode="dangerous")]
 
     if files is not None:
         file_provider = MagicMock()
         file_provider.list_files.return_value = files
         file_provider.get_file.return_value = files[0] if files else _mock_file()
-        ws.file_providers = [ProviderSlot(name="gdrive", provider=file_provider)]
+        ws.file_providers = [ProviderSlot(name="gdrive", provider=file_provider, mode="dangerous")]
 
     return ws
 
@@ -92,21 +92,21 @@ def _make_ws(
 class TestEventsListCommand:
     def test_events_list_basic(self) -> None:
         ws = _make_ws(events=[_mock_event(title="Team standup")])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "list"])
         assert result.exit_code == 0
         assert "Team standup" in result.output
 
     def test_events_list_empty(self) -> None:
         ws = _make_ws(events=[])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "list"])
         assert result.exit_code == 0
         assert "No events found" in result.output
 
     def test_events_list_passes_max_results(self) -> None:
         ws = _make_ws(events=[])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             runner.invoke(app, ["events", "list", "--max", "5"])
         # Verify list_events was called with correct max_results
         cal_prov = ws.calendar_providers[0].provider
@@ -121,17 +121,17 @@ class TestEventsListCommand:
         extra = MagicMock()
         extra.list_events.return_value = []
         ws.calendar_providers.append(ProviderSlot(name="other-cal", provider=extra))
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             runner.invoke(app, ["events", "list", "--provider", "gcal"])
         # Only the first slot should be queried (filtered by name)
         extra.list_events.assert_not_called()
 
     def test_events_list_unknown_provider_is_an_error(self) -> None:
         ws = _make_ws(events=[_mock_event()])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "list", "--provider", "nonexistent"])
         assert result.exit_code == 1
-        assert "Unknown provider slot 'nonexistent'" in result.output
+        assert "No calendar account 'nonexistent'" in result.output
 
     def test_events_list_warns_about_failed_slots(self) -> None:
         broken = MagicMock()
@@ -140,18 +140,45 @@ class TestEventsListCommand:
             name="test",
             calendar_providers=[ProviderSlot(name="work-gmail-cal", provider=broken)],
         )
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "list"])
         assert result.exit_code == 0
         assert "Warning: work-gmail-cal failed: token revoked" in result.output
 
-    def test_events_list_no_providers_returns_empty(self) -> None:
+    def test_events_list_without_calendar_accounts_is_an_error(self) -> None:
         ws = Workspace(name="test")
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "list"])
-        # No calendar providers — returns "No events found"
-        assert result.exit_code == 0
-        assert "No events found" in result.output
+        assert result.exit_code == 1
+        assert "no calendar accounts" in result.output
+
+    def test_events_list_window_and_text(self) -> None:
+        ws = _make_ws(events=[])
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
+            result = runner.invoke(
+                app,
+                [
+                    "events",
+                    "list",
+                    "-q",
+                    "standup",
+                    "--after",
+                    "2026-03-01",
+                    "--before",
+                    "2026/03/31",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        q: EventQuery = ws.calendar_providers[0].provider.list_events.call_args[0][0]
+        assert (q.text, q.after, q.before) == ("standup", "2026-03-01", "2026-03-31")
+
+    def test_get_with_several_calendars_needs_provider(self) -> None:
+        ws = _make_ws(events=[_mock_event()])
+        ws.calendar_providers.append(ProviderSlot(name="other-cal", provider=MagicMock()))
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
+            result = runner.invoke(app, ["events", "get", "evt1"])
+        assert result.exit_code == 1
+        assert "several calendar accounts (gcal, other-cal)" in result.output
 
 
 # ── TestEventsGetCommand ──────────────────────────────────────────────────────
@@ -161,14 +188,14 @@ class TestEventsGetCommand:
     def test_events_get_prints_markdown(self) -> None:
         ev = _mock_event(event_id="evt1", title="Board meeting")
         ws = _make_ws(events=[ev])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "get", "evt1"])
         assert result.exit_code == 0
         assert "Board meeting" in result.output
 
     def test_events_get_calls_provider_get_event(self) -> None:
         ws = _make_ws(events=[_mock_event()])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             runner.invoke(app, ["events", "get", "evt123"])
         ws.calendar_providers[0].provider.get_event.assert_called_once_with("evt123")
 
@@ -180,7 +207,7 @@ class TestEventsSaveCommand:
     def test_events_save_writes_file(self, tmp_path: Path) -> None:
         ev = _mock_event(title="Q4 planning")
         ws = _make_ws(events=[ev])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["events", "save", "evt1", "--output", str(tmp_path)])
         assert result.exit_code == 0
         md_files = list(tmp_path.glob("*.md"))
@@ -194,29 +221,29 @@ class TestEventsSaveCommand:
 class TestFilesListCommand:
     def test_files_list_requires_query(self) -> None:
         ws = _make_ws(files=[])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["files", "list"])
         assert result.exit_code != 0
-        assert "--query" in result.output or "query" in result.output.lower()
+        assert "QUERY" in result.output
 
     def test_files_list_with_query(self) -> None:
         ws = _make_ws(files=[_mock_file(name="Q4 report.pdf")])
-        with patch("iobox.cli._get_workspace", return_value=ws):
-            result = runner.invoke(app, ["files", "list", "--query", "Q4"])
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
+            result = runner.invoke(app, ["files", "list", "Q4"])
         assert result.exit_code == 0
         assert "Q4 report.pdf" in result.output
 
     def test_files_list_empty(self) -> None:
         ws = _make_ws(files=[])
-        with patch("iobox.cli._get_workspace", return_value=ws):
-            result = runner.invoke(app, ["files", "list", "--query", "nothing"])
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
+            result = runner.invoke(app, ["files", "list", "nothing"])
         assert result.exit_code == 0
         assert "No files found" in result.output
 
     def test_files_list_passes_query_to_provider(self) -> None:
         ws = _make_ws(files=[])
-        with patch("iobox.cli._get_workspace", return_value=ws):
-            runner.invoke(app, ["files", "list", "--query", "budget"])
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
+            runner.invoke(app, ["files", "list", "budget"])
         file_prov = ws.file_providers[0].provider
         called_query: FileQuery = file_prov.list_files.call_args[0][0]
         assert called_query.text == "budget"
@@ -229,7 +256,7 @@ class TestFilesGetCommand:
     def test_files_get_prints_markdown(self) -> None:
         f = _mock_file(name="report.pdf")
         ws = _make_ws(files=[f])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["files", "get", "file1"])
         assert result.exit_code == 0
         assert "report.pdf" in result.output
@@ -242,72 +269,11 @@ class TestFilesSaveCommand:
     def test_files_save_writes_file(self, tmp_path: Path) -> None:
         f = _mock_file(name="budget.pdf")
         ws = _make_ws(files=[f])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["files", "save", "file1", "--output", str(tmp_path)])
         assert result.exit_code == 0
         md_files = list(tmp_path.glob("*.md"))
         assert len(md_files) == 1
-
-
-# ── TestWorkspaceUseCommand ───────────────────────────────────────────────────
-
-
-class TestWorkspaceUseCommand:
-    def test_workspace_use_sets_active_space(self) -> None:
-        with (
-            patch("iobox.space_config.list_spaces", return_value=["personal", "work"]),
-            patch("iobox.space_config.set_active_space") as mock_set,
-        ):
-            result = runner.invoke(app, ["workspace", "use", "personal"])
-        assert result.exit_code == 0
-        mock_set.assert_called_once_with("personal")
-
-    def test_workspace_use_unknown_space_exits(self) -> None:
-        with patch("iobox.space_config.list_spaces", return_value=["personal"]):
-            result = runner.invoke(app, ["workspace", "use", "nonexistent"])
-        assert result.exit_code != 0
-
-    def test_workspace_use_prints_confirmation(self) -> None:
-        with (
-            patch("iobox.space_config.list_spaces", return_value=["work"]),
-            patch("iobox.space_config.set_active_space"),
-        ):
-            result = runner.invoke(app, ["workspace", "use", "work"])
-        assert "work" in result.output
-
-
-# ── TestWorkspaceStatusCommand ────────────────────────────────────────────────
-
-
-class TestWorkspaceStatusCommand:
-    def test_workspace_status_shows_services(self) -> None:
-        from iobox.space_config import ServiceEntry, SpaceConfig
-
-        config = SpaceConfig(
-            name="personal",
-            services=[
-                ServiceEntry(
-                    number=1,
-                    service="gmail",
-                    account="tim@gmail.com",
-                    scopes=["messages", "calendar"],
-                    mode="readonly",
-                )
-            ],
-        )
-        with (
-            patch("iobox.space_config.get_active_space", return_value="personal"),
-            patch("iobox.space_config.load_space", return_value=config),
-        ):
-            result = runner.invoke(app, ["workspace", "status"])
-        assert result.exit_code == 0
-        assert "gmail" in result.output
-        assert "tim@gmail.com" in result.output
-
-    def test_workspace_status_no_active_space_exits(self) -> None:
-        with patch("iobox.space_config.get_active_space", return_value=None):
-            result = runner.invoke(app, ["workspace", "status"])
-        assert result.exit_code != 0
 
 
 # ── TestEventsFilesModeGating (SEC-08) ────────────────────────────────────────
@@ -327,7 +293,7 @@ class TestEventsFilesModeGating:
         return ws
 
     def _invoke(self, ws: Workspace, args: list[str], env: dict[str, str] | None = None):
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             return runner.invoke(app, args, env=env)
 
     def test_readonly_blocks_events_delete(self) -> None:
@@ -391,34 +357,43 @@ class TestEventsFilesModeGating:
     def test_readonly_blocks_file_writes(self, tmp_path: Path) -> None:
         local = tmp_path / "a.txt"
         local.write_text("x")
-        for args in (
-            ["files", "upload", str(local)],
-            ["files", "mkdir", "New"],
-            ["files", "delete", "file1", "--yes"],
+        for args, needed in (
+            (["files", "upload", str(local)], "standard"),
+            (["files", "mkdir", "New"], "standard"),
+            (["files", "delete", "file1", "--yes"], "dangerous"),
         ):
             ws = self._ws()
             result = self._invoke(ws, ["--mode", "readonly", *args])
             assert result.exit_code == 1, args
             assert f"Command 'files {args[1]}' is not allowed" in result.stderr
-            assert "Use --mode standard" in result.stderr
+            assert f"Use --mode {needed}" in result.stderr
             fp = ws.file_providers[0].provider
             fp.upload_file.assert_not_called()
             fp.create_folder.assert_not_called()
             fp.delete_file.assert_not_called()
 
-    def test_standard_allows_file_writes(self) -> None:
+    def test_standard_allows_file_writes_but_not_delete(self) -> None:
         ws = self._ws()
         result = self._invoke(ws, ["--mode", "standard", "files", "mkdir", "New"])
         assert result.exit_code == 0, result.output
         result = self._invoke(ws, ["--mode", "standard", "files", "delete", "file1", "--yes"])
-        assert result.exit_code == 0, result.output
+        assert result.exit_code == 1
+        assert "Use --mode dangerous" in result.stderr
+
+    def test_readonly_account_refuses_writes_even_in_dangerous_mode(self) -> None:
+        ws = self._ws()
+        ws.calendar_providers[0].mode = "readonly"
+        result = self._invoke(ws, ["--mode", "dangerous", "events", "delete", "evt1", "--yes"])
+        assert result.exit_code == 1
+        assert "'gcal' is a readonly account" in result.output
+        ws.calendar_providers[0].provider.delete_event.assert_not_called()
 
     def test_readonly_allows_reads(self, tmp_path: Path) -> None:
         for args in (
             ["events", "list"],
             ["events", "get", "evt1"],
             ["events", "save", "evt1", "-o", str(tmp_path)],
-            ["files", "list", "-q", "x"],
+            ["files", "list", "x"],
             ["files", "get", "file1"],
             ["files", "save", "file1", "-o", str(tmp_path)],
         ):
@@ -433,9 +408,8 @@ class TestEventsFilesModeGating:
         assert result.exit_code == 1
         assert "not allowed in 'readonly' mode" in result.stderr
 
-    def test_workspace_group_allowed_in_readonly(self) -> None:
-        with patch("iobox.space_config.get_active_space", return_value=None):
-            result = runner.invoke(app, ["--mode", "readonly", "workspace", "status"])
+    def test_space_group_allowed_in_readonly(self) -> None:
+        result = runner.invoke(app, ["--mode", "readonly", "space", "status"])
         assert "not allowed" not in result.output
 
 
@@ -447,12 +421,12 @@ class TestSaveFilenames:
 
     def _save_event(self, ev: Event, tmp_path: Path):
         ws = _make_ws(events=[ev])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             return runner.invoke(app, ["events", "save", ev["id"], "-o", str(tmp_path)])
 
     def _save_file(self, f: File, tmp_path: Path):
         ws = _make_ws(files=[f])
-        with patch("iobox.cli._get_workspace", return_value=ws):
+        with patch("iobox.cli._common.load_workspace", return_value=ws):
             return runner.invoke(app, ["files", "save", f["id"], "-o", str(tmp_path)])
 
     def test_same_title_events_get_distinct_files(self, tmp_path: Path) -> None:

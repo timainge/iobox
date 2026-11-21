@@ -165,7 +165,8 @@ class GoogleAuth:
             # Keep the token's own granted scopes when it records them; fall
             # back to the requested set only for tokens that don't.
             creds = Credentials.from_authorized_user_info(  # type: ignore[no-untyped-call]
-                token_info, None if granted is not None else self.scopes
+                self._with_current_client_secret(token_info),
+                None if granted is not None else self.scopes,
             )
             loaded_tier = tier
             break
@@ -176,6 +177,15 @@ class GoogleAuth:
                 try:
                     creds.refresh(Request())
                 except RefreshError as exc:
+                    if _is_client_error(exc):
+                        # The OAuth *client* was rejected (e.g. a rotated secret),
+                        # not the user's grant: keep the token and say so.
+                        raise RuntimeError(
+                            f"Google rejected the OAuth client while refreshing the token for "
+                            f"{self.account} ({exc}). Check that {self.credentials_file} is the "
+                            "current client (download it again from Google Cloud Console); "
+                            "the saved token was kept."
+                        ) from exc
                     logger.warning(
                         "Refresh token for account=%s was rejected (%s); discarding it",
                         self.account,
@@ -195,6 +205,26 @@ class GoogleAuth:
 
         self._credentials = creds
         return creds
+
+    def _with_current_client_secret(self, token_info: dict[str, Any]) -> dict[str, Any]:
+        """Use the client secret from :attr:`credentials_file` when it is for the same client.
+
+        A token records the client id and secret it was issued with. If the
+        secret has since been rotated, refreshing with the stored one fails
+        with ``invalid_client`` even though the grant itself is fine.
+        """
+        client = _read_client_secrets(self.credentials_file)
+        if (
+            client
+            and client.get("client_id") == token_info.get("client_id")
+            and client.get("client_secret")
+            and client["client_secret"] != token_info.get("client_secret")
+        ):
+            logger.info(
+                "Using the client secret from %s for %s", self.credentials_file, self.account
+            )
+            return {**token_info, "client_secret": client["client_secret"]}
+        return token_info
 
     def _save(self, tier: str, creds: Credentials) -> None:
         logger.info("Saving credentials for account=%s tier=%s", self.account, tier)
@@ -230,6 +260,22 @@ class GoogleAuth:
         """
         creds = self.get_credentials()
         return build(api, version, credentials=creds)
+
+
+def _read_client_secrets(path: Path) -> dict[str, Any] | None:
+    """Return the ``installed``/``web`` section of an OAuth client file, or None."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    section = data.get("installed") or data.get("web") if isinstance(data, dict) else None
+    return section if isinstance(section, dict) else None
+
+
+def _is_client_error(exc: RefreshError) -> bool:
+    """True when Google rejected the OAuth client rather than the user's grant."""
+    text = str(exc).lower()
+    return "invalid_client" in text or "unauthorized_client" in text
 
 
 # ── Legacy module-level state (used by get_gmail_service / check_auth_status) ─

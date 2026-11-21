@@ -116,7 +116,7 @@ module = ["iobox.space_config"]
 warn_unused_ignores = false
 
 [[tool.mypy.overrides]]
-module = ["iobox.cli", "iobox.mcp_server"]
+module = ["iobox.cli", "iobox.cli.*", "iobox.mcp_server", "iobox.mcp_server.*"]
 disallow_untyped_defs = false
 disallow_incomplete_defs = false
 disallow_untyped_calls = false

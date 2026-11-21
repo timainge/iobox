@@ -21,6 +21,7 @@ or, for the named/active workspace, ``ws = load_workspace()``.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 from collections.abc import Callable
@@ -264,8 +265,12 @@ class Workspace:
         providers: list[str] | None = None,
         tags: list[str] | None = None,
         max_workers: int = 4,
+        query_for: Callable[[ProviderSlot, Any], Any] | None = None,
     ) -> tuple[list[Any], dict[str, str]]:
         """Call ``fn_name(query)`` on each matching slot in parallel.
+
+        *query_for*, if given, maps ``(slot, query)`` to the query actually
+        sent to that slot (e.g. to add a provider-specific operator).
 
         Returns ``(results, errors)``. Each result is a shallow copy of the
         provider's dict with ``"slot"`` set to the slot name (and
@@ -286,7 +291,7 @@ class Workspace:
 
         def call_slot(slot: ProviderSlot) -> list[Any]:
             method = getattr(slot.provider, fn_name)
-            return list(method(query))
+            return list(method(query_for(slot, query) if query_for else query))
 
         with ThreadPoolExecutor(max_workers=min(max_workers, len(active_slots))) as ex:
             future_to_slot = {ex.submit(call_slot, slot): slot for slot in active_slots}
@@ -296,7 +301,7 @@ class Workspace:
                     slot_results = future.result()
                 except Exception as exc:
                     errors[slot.name] = _describe_error(exc)
-                    logger.error("Provider '%s' failed: %s", slot.name, errors[slot.name])
+                    logger.info("Provider %r failed: %s", slot.name, errors[slot.name])
                     continue
                 provider_id = _provider_id_for(slot.provider)
                 for item in slot_results:
@@ -354,6 +359,36 @@ class Workspace:
         results, errors = self._search_emails(query, providers, tags)
         self.last_errors = errors
         return results
+
+    def search_trash(
+        self,
+        query: EmailQuery,
+        providers: list[str] | None = None,
+    ) -> list[EmailData]:
+        """Like :meth:`search_emails`, but searching the trash (for restoring).
+
+        Gmail only searches TRASH when the query says ``in:trash``, so that
+        operator is added for Gmail slots unless the query already has an
+        ``in:`` operator. Spam/trash are included for every slot.
+        """
+        base = dataclasses.replace(query, include_spam_trash=True)
+
+        def for_slot(slot: ProviderSlot, q: EmailQuery) -> EmailQuery:
+            text = q.raw_query or q.text or ""
+            if _provider_id_for(slot.provider) != "gmail" or _IN_OPERATOR.search(text):
+                return q
+            trash_text = f"in:trash {text}".strip()
+            if q.raw_query:
+                return dataclasses.replace(q, raw_query=trash_text)
+            return dataclasses.replace(q, text=trash_text)
+
+        self.last_errors = {}
+        results, errors = self._fan_out(
+            self.email_providers, "search_emails", base, providers, query_for=for_slot
+        )
+        self.last_errors = errors
+        ordered = sort_by_date(results, lambda m: m.get("date"))
+        return _cap(ordered, query.max_results)
 
     def list_events(
         self,
@@ -682,6 +717,76 @@ def load_workspace(name: str | None = None, credentials_dir: str | None = None) 
     except ValueError as exc:
         raise WorkspaceLoadError(f"Could not load workspace '{target}': {exc}") from exc
     return Workspace.from_config(config, credentials_dir=credentials_dir)
+
+
+# ── Email actions (shared by the CLI and MCP server) ──────────────────────────
+
+# A Gmail ``in:`` / ``-in:`` operator (``in:trash``, ``in:anywhere`` ...), but
+# not words that merely end in "in" such as ``domain:``.
+_IN_OPERATOR = re.compile(r"(?:^|[\s(])-?in:", re.IGNORECASE)
+
+
+def apply_label_actions(
+    provider: Any,
+    message_id: str,
+    *,
+    mark_read: bool = False,
+    mark_unread: bool = False,
+    star: bool = False,
+    unstar: bool = False,
+    archive: bool = False,
+    add_label: str | None = None,
+    remove_label: str | None = None,
+) -> None:
+    """Apply label/flag changes to one message via the ``EmailProvider`` ABC."""
+    if mark_read and mark_unread:
+        raise ValueError("mark_read and mark_unread cannot be combined.")
+    if star and unstar:
+        raise ValueError("star and unstar cannot be combined.")
+    if mark_read:
+        provider.mark_read(message_id, True)
+    if mark_unread:
+        provider.mark_read(message_id, False)
+    if star:
+        provider.set_star(message_id, True)
+    if unstar:
+        provider.set_star(message_id, False)
+    if archive:
+        provider.archive(message_id)
+    if add_label:
+        provider.add_tag(message_id, add_label)
+    if remove_label:
+        provider.remove_tag(message_id, remove_label)
+
+
+def run_batch(
+    ws: Workspace,
+    messages: list[Any],
+    action: Callable[[Any, str], Any],
+    *,
+    required_mode: str,
+    action_name: str,
+) -> tuple[list[str], list[dict[str, str]]]:
+    """Apply ``action(provider, message_id)`` to each search result.
+
+    Each result is routed to the slot it came from (its ``"slot"`` key) and
+    that slot's mode is checked first. Failures are collected per message
+    rather than aborting the batch. Returns ``(succeeded_ids, failed)`` where
+    *failed* holds ``{"message_id", "slot", "error"}`` entries.
+    """
+    succeeded: list[str] = []
+    failed: list[dict[str, str]] = []
+    for msg in messages:
+        mid = msg["message_id"]
+        slot_name = msg.get("slot")
+        try:
+            slot = ws.slot("email", slot_name)
+            slot.require_mode(required_mode, action_name)
+            action(slot.provider, mid)
+            succeeded.append(mid)
+        except Exception as exc:
+            failed.append({"message_id": mid, "slot": slot_name or "", "error": str(exc)})
+    return succeeded, failed
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

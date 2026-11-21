@@ -59,7 +59,13 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(sc, "TOKENS_DIR", iobox_home / "tokens")
     monkeypatch.setattr(sc, "INDEXES_DIR", iobox_home / "indexes")
     monkeypatch.setattr(sc, "ACTIVE_SPACE_FILE", iobox_home / "active_space")
-    return home
+
+    # The CLI and MCP server switch interactive sign-in off process-wide.
+    from iobox.auth_policy import set_interactive_auth
+
+    set_interactive_auth(True)
+    yield home
+    set_interactive_auth(True)
 
 
 @pytest.fixture

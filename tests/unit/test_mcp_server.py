@@ -17,28 +17,27 @@ sys.modules["mcp.server"] = MagicMock()
 sys.modules["mcp.server.fastmcp"] = mock_fastmcp_module
 
 from iobox.mcp_server import (  # noqa: E402
-    batch_forward_gmail,
-    batch_modify_gmail_labels,
-    batch_trash_gmail,
-    check_auth,
+    auth_status,
+    batch_forward_emails,
+    batch_modify_labels,
+    batch_trash_emails,
+    create_draft,
     create_event,
     create_folder,
-    create_gmail_draft,
     create_label,
+    delete_draft,
     delete_event,
     delete_file,
-    delete_gmail_draft,
     download_file,
-    forward_gmail,
-    get_active_workspace,
+    forward_email,
     get_email,
     get_emails,
     get_event,
     get_file,
     get_file_content,
+    list_drafts,
     list_events,
     list_files,
-    list_gmail_drafts,
     list_labels,
     list_provider_slots,
     list_workspaces,
@@ -49,19 +48,31 @@ from iobox.mcp_server import (  # noqa: E402
     save_event,
     save_file,
     save_thread,
-    search_gmail,
+    search_emails,
     search_workspace,
+    send_draft,
     send_email,
-    send_gmail_draft,
     set_active_workspace,
-    trash_gmail,
-    untrash_gmail,
+    trash_email,
+    untrash_email,
     update_event,
     upload_file,
-    workspace_auth_status,
 )
+from iobox.workspace import NoWorkspaceError, ProviderSlot, Workspace  # noqa: E402
 
-MODULE = "iobox.mcp_server"
+MODULE = "iobox.mcp_server._core"
+EMAIL = "iobox.mcp_server._email_tools"
+BATCH = "iobox.processing.batch_save"
+
+
+def _ws_with(provider, name="personal", mode="dangerous"):
+    """A workspace with one email slot holding *provider*."""
+    from iobox.workspace import ProviderSlot, Workspace
+
+    return Workspace(
+        name="test",
+        email_providers=[ProviderSlot(name=name, provider=provider, mode=mode)],
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -109,16 +120,15 @@ def _make_provider():
 # ---------------------------------------------------------------------------
 
 
-class TestSearchGmail:
+class TestSearchEmails:
     def test_basic_search(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}]
         with (
-            patch(f"{MODULE}._get_workspace", return_value=None),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
         ):
-            result = search_gmail("from:test@example.com", max_results=5, days=3)
-        assert result == [{"message_id": "m1"}]
+            result = search_emails("from:test@example.com", max_results=5, days=3)
+        assert [(r["message_id"], r["slot"]) for r in result] == [("m1", "personal")]
         provider.search_emails.assert_called_once()
         call_query = provider.search_emails.call_args[0][0]
         assert call_query.text == "from:test@example.com"
@@ -127,10 +137,9 @@ class TestSearchGmail:
     def test_search_with_dates(self):
         provider = _make_provider()
         with (
-            patch(f"{MODULE}._get_workspace", return_value=None),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
         ):
-            result = search_gmail(
+            result = search_emails(
                 "subject:report",
                 max_results=20,
                 days=0,
@@ -143,10 +152,9 @@ class TestSearchGmail:
     def test_search_include_spam_trash(self):
         provider = _make_provider()
         with (
-            patch(f"{MODULE}._get_workspace", return_value=None),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
         ):
-            search_gmail("in:anywhere", include_spam_trash=True)
+            search_emails("in:anywhere", include_spam_trash=True)
         call_query = provider.search_emails.call_args[0][0]
         assert call_query.include_spam_trash is True
 
@@ -159,15 +167,15 @@ class TestGetEmail:
             "subject": "Test",
             "from_": "x",
         }
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_email("m1")
         assert result["subject"] == "Test"
         provider.get_email_content.assert_called_once_with("m1", "text/html")
 
     def test_get_email_plain(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            get_email("m1", prefer_html=False)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            get_email("m1", body="text")
         provider.get_email_content.assert_called_once_with("m1", "text/plain")
 
     def test_get_email_body_none_omits_body(self):
@@ -179,7 +187,7 @@ class TestGetEmail:
             "content_type": "text/html",
             "attachments": [{"id": "a1", "filename": "r.pdf"}],
         }
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_email("m1", body="none")
         assert "body" not in result
         assert "content_type" not in result
@@ -193,7 +201,7 @@ class TestGetEmail:
             "body": "<p>Hello <b>world</b></p>",
             "content_type": "text/html",
         }
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_email("m1", body="markdown")
         assert result["content_type"] == "text/markdown"
         assert "Hello" in result["body"]
@@ -208,7 +216,7 @@ class TestGetEmail:
             "body": '<p>Hello <b>world</b> <a href="https://x.com">link</a></p>',
             "content_type": "text/html",
         }
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_email("m1", body="text")
         assert result["content_type"] == "text/plain"
         assert result["body"] == "Hello world link"
@@ -221,7 +229,7 @@ class TestGetEmail:
             "body": "x" * 5000,
             "content_type": "text/plain",
         }
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_email("m1", body="text", max_body_chars=100)
         assert result["truncated"] is True
         assert result["body"].startswith("x" * 100)
@@ -229,7 +237,7 @@ class TestGetEmail:
 
     def test_get_email_invalid_mode(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_email("m1", body="bogus")
         assert "error" in result
 
@@ -241,7 +249,7 @@ class TestGetEmails:
             {"message_id": "m1", "from_": "a@y.com", "subject": "A", "body": "hi"},
             {"message_id": "m2", "from_": "b@y.com", "subject": "B", "body": "yo"},
         ]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "m2"])
         provider.batch_get_emails.assert_called_once_with(
             ["m1", "m2"], preferred_content_type="text/plain"
@@ -256,13 +264,13 @@ class TestGetEmails:
             {"message_id": "m1", "from_": "a@y.com", "subject": "A"},
             {"message_id": "m2", "error": "Not found in batch response"},
         ]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "m2"], body="text")
         assert result[1]["error"] == "Not found in batch response"
 
     def test_batch_invalid_mode(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1"], body="bogus")
         assert "error" in result[0]
 
@@ -277,9 +285,9 @@ class TestSaveEmail:
         provider = _make_provider()
         provider.get_email_content.return_value = {"message_id": "m1", "from_": "x"}
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# Email"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="/tmp/out/email.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# Email"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="/tmp/out/email.md"),
         ):
             result = save_email("m1", output_dir="out")
         assert result["markdown_path"] == "/tmp/out/email.md"
@@ -289,9 +297,9 @@ class TestSaveEmail:
         provider = _make_provider()
         provider.get_email_content.return_value = {"message_id": "m2", "from_": "x"}
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# Email"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="/tmp/out/email.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# Email"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="/tmp/out/email.md"),
         ):
             save_email("m2", output_dir="out", prefer_html=False)
         provider.get_email_content.assert_called_once_with("m2", "text/plain")
@@ -301,10 +309,10 @@ class TestSaveEmail:
         provider = _make_provider()
         provider.get_email_content.return_value = email_data
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# Email"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="/tmp/out/email.md"),
-            patch(f"{MODULE}.download_email_attachments") as mock_dl,
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# Email"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="/tmp/out/email.md"),
+            patch(f"{EMAIL}.download_email_attachments") as mock_dl,
         ):
             mock_dl.return_value = {
                 "downloaded_count": 1,
@@ -327,8 +335,8 @@ class TestSaveThread:
         provider = _make_provider()
         provider.get_thread.return_value = messages
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.convert_thread_to_markdown", return_value="# Thread"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{EMAIL}.convert_thread_to_markdown", return_value="# Thread"),
             patch("builtins.open", MagicMock()),
         ):
             result = save_thread("t1", output_dir="out")
@@ -341,7 +349,7 @@ class TestSaveEmailsByQuery:
         provider = _make_provider()
         provider.search_emails.return_value = []
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
         ):
             result = save_emails_by_query("from:nobody@example.com")
         assert result["saved_count"] == 0
@@ -356,10 +364,10 @@ class TestSaveEmailsByQuery:
         provider.search_emails.return_value = search_results
         provider.batch_get_emails.return_value = email_batch
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.check_for_duplicates", return_value=[]),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# Email"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="/tmp/out/email.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{BATCH}.check_for_duplicates", return_value=[]),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# Email"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="/tmp/out/email.md"),
         ):
             result = save_emails_by_query("in:inbox", max_results=2)
         assert result["saved_count"] == 2
@@ -372,10 +380,10 @@ class TestSaveEmailsByQuery:
         provider.search_emails.return_value = search_results
         provider.batch_get_emails.return_value = email_batch
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.check_for_duplicates", return_value=["m1"]),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# Email"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="/tmp/out/email.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{BATCH}.check_for_duplicates", return_value=["m1"]),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# Email"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="/tmp/out/email.md"),
         ):
             result = save_emails_by_query("in:inbox")
         assert result["saved_count"] == 1
@@ -390,7 +398,7 @@ class TestSaveEmailsByQuery:
 class TestSendEmail:
     def test_send_plain(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = send_email("bob@example.com", "Hello", "Body text")
         assert result["id"] == "sent-1"
         provider.send_message.assert_called_once_with(
@@ -405,14 +413,14 @@ class TestSendEmail:
 
     def test_send_html(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             send_email("bob@example.com", "Hi", "<b>Bold</b>", html=True)
         _, kwargs = provider.send_message.call_args
         assert kwargs["content_type"] == "html"
 
     def test_send_with_cc_bcc(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             send_email("bob@example.com", "Hi", "Body", cc="cc@example.com", bcc="bcc@example.com")
         provider.send_message.assert_called_once_with(
             to="bob@example.com",
@@ -427,17 +435,17 @@ class TestSendEmail:
     def test_send_with_attachments(self, mcp_root):
         (mcp_root / "f.txt").write_text("x")
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             send_email("bob@example.com", "Hi", "See attached", attachments=["f.txt"])
         _, kwargs = provider.send_message.call_args
         assert kwargs["attachments"] == [str(mcp_root / "f.txt")]
 
 
-class TestForwardGmail:
+class TestForwardEmail:
     def test_forward(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = forward_gmail("m1", "bob@example.com", note="FYI")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = forward_email("m1", "bob@example.com", note="FYI")
         assert result["id"] == "fwd-1"
         provider.forward_message.assert_called_once_with(
             message_id="m1", to="bob@example.com", comment="FYI"
@@ -445,32 +453,32 @@ class TestForwardGmail:
 
     def test_forward_no_note(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = forward_gmail("m2", "alice@example.com")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = forward_email("m2", "alice@example.com")
         assert result["id"] == "fwd-1"
 
 
-class TestBatchForwardGmail:
+class TestBatchForwardEmails:
     def test_batch_forward(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}, {"message_id": "m2"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_forward_gmail("from:test@example.com", "bob@example.com", note="FYI")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_forward_emails("from:test@example.com", "bob@example.com", note="FYI")
         assert result["forwarded_count"] == 2
         assert provider.forward_message.call_count == 2
 
     def test_batch_forward_no_results(self):
         provider = _make_provider()
         provider.search_emails.return_value = []
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_forward_gmail("from:nobody@example.com", "bob@example.com")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_forward_emails("from:nobody@example.com", "bob@example.com")
         assert result["forwarded_count"] == 0
 
     def test_batch_forward_with_dates(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_forward_gmail(
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_forward_emails(
                 "subject:report",
                 "bob@example.com",
                 start_date="2024/01/01",
@@ -490,37 +498,37 @@ class TestBatchForwardGmail:
 class TestDrafts:
     def test_create_draft(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = create_gmail_draft("bob@example.com", "Draft Subject", "Body")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = create_draft("bob@example.com", "Draft Subject", "Body")
         assert result["id"] == "d1"
         provider.create_draft.assert_called_once()
 
     def test_create_draft_html(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            create_gmail_draft("bob@example.com", "HTML Draft", "<b>Bold</b>", html=True)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            create_draft("bob@example.com", "HTML Draft", "<b>Bold</b>", html=True)
         _, kwargs = provider.create_draft.call_args
         assert kwargs["content_type"] == "html"
 
     def test_list_drafts(self):
         provider = _make_provider()
         provider.list_drafts.return_value = [{"id": "d1", "subject": "Test"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = list_gmail_drafts(max_results=5)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = list_drafts(max_results=5)
         assert len(result) == 1
         provider.list_drafts.assert_called_once_with(max_results=5)
 
     def test_send_draft(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = send_gmail_draft("d1")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = send_draft("d1")
         assert result["id"] == "sent-d1"
         provider.send_draft.assert_called_once_with("d1")
 
     def test_delete_draft(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = delete_gmail_draft("d1")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = delete_draft("d1")
         assert result["draft_id"] == "d1"
         provider.delete_draft.assert_called_once_with("d1")
 
@@ -534,14 +542,14 @@ class TestLabelDiscovery:
     def test_list_labels(self):
         provider = _make_provider()
         provider.list_tags.return_value = {"INBOX": "INBOX", "Label_1": "Work"}
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = list_labels()
         assert result == {"labels": {"INBOX": "INBOX", "Label_1": "Work"}}
 
     def test_create_label(self):
         provider = _make_provider()
         provider.create_tag.return_value = {"id": "Label_x", "name": "A/B/C"}
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = create_label("A/B/C")
         provider.create_tag.assert_called_once_with("A/B/C")
         assert result == {"id": "Label_x", "name": "A/B/C"}
@@ -549,7 +557,7 @@ class TestLabelDiscovery:
     def test_create_label_not_supported(self):
         provider = _make_provider()
         provider.create_tag.side_effect = NotImplementedError()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = create_label("X")
         assert "error" in result
 
@@ -557,42 +565,42 @@ class TestLabelDiscovery:
 class TestLabels:
     def test_modify_labels_star(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = modify_labels("m1", star=True)
         assert result == {"message_id": "m1", "status": "modified"}
         provider.set_star.assert_called_once_with("m1", True)
 
     def test_modify_labels_mark_read(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             modify_labels("m1", mark_read=True)
         provider.mark_read.assert_called_once_with("m1", True)
 
     def test_modify_labels_archive(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             modify_labels("m1", archive=True)
         provider.archive.assert_called_once_with("m1")
 
     def test_modify_labels_custom(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             modify_labels("m1", add_label="MyLabel")
         provider.add_tag.assert_called_once_with("m1", "MyLabel")
 
     def test_batch_modify_labels(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}, {"message_id": "m2"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_modify_gmail_labels("in:inbox", star=True)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_modify_labels("in:inbox", star=True)
         assert result["modified_count"] == 2
         assert provider.set_star.call_count == 2
 
     def test_batch_modify_no_results(self):
         provider = _make_provider()
         provider.search_emails.return_value = []
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_modify_gmail_labels("from:nobody@example.com", mark_read=True)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_modify_labels("from:nobody@example.com", mark_read=True)
         assert result["modified_count"] == 0
 
 
@@ -604,35 +612,35 @@ class TestLabels:
 class TestTrash:
     def test_trash(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = trash_gmail("m1")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = trash_email("m1")
         assert result["message_id"] == "m1"
         assert result["status"] == "trashed"
         provider.trash.assert_called_once_with("m1")
 
     def test_untrash(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = untrash_gmail("m1")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = untrash_email("m1")
         assert result["message_id"] == "m1"
         assert result["status"] == "untrashed"
         provider.untrash.assert_called_once_with("m1")
 
 
-class TestBatchTrashGmail:
+class TestBatchTrashEmails:
     def test_batch_trash(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}, {"message_id": "m2"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_trash_gmail("from:spam@example.com", max_results=5, days=30)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_trash_emails("from:spam@example.com", max_results=5, days=30)
         assert result["trashed_count"] == 2
         assert provider.trash.call_count == 2
 
     def test_batch_trash_no_results(self):
         provider = _make_provider()
         provider.search_emails.return_value = []
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_trash_gmail("from:nobody@example.com")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_trash_emails("from:nobody@example.com")
         assert result["trashed_count"] == 0
 
 
@@ -664,63 +672,78 @@ def _give_token(entry):
     path.write_text("{}")
 
 
-class TestCheckAuth:
-    def test_legacy_reports_cached_status_only(self):
-        """No workspace → cached legacy token status; never builds a Gmail service."""
-        with (
-            patch(
-                f"{MODULE}.check_auth_status",
-                return_value={"authenticated": False, "token_file_exists": False},
-            ),
-            patch("iobox.providers.google.auth.get_gmail_service") as svc,
-            patch("iobox.providers.google.auth.InstalledAppFlow") as flow,
-        ):
-            result = check_auth()
-        assert result["authenticated"] is False
-        svc.assert_not_called()
-        flow.assert_not_called()
-
-    def test_workspace_reports_per_service_from_cache(self):
+class TestAuthStatus:
+    def test_reports_per_service_from_cache_without_contacting_providers(self):
         authed = _entry("me@gmail.com", scopes=("email", "calendar"))
         missing = _entry("corp@example.com", service="o365", number=2)
         _give_token(authed)
         _save_space("personal", [authed, missing], active=True)
-        with patch(f"{MODULE}.check_auth_status") as legacy:
-            result = check_auth()
-        legacy.assert_not_called()
+        with patch("iobox.providers.google.auth.InstalledAppFlow") as flow:
+            result = auth_status()
+        flow.assert_not_called()
         assert result["workspace"] == "personal"
         assert result["authenticated"] is False
         by_account = {s["account"]: s for s in result["services"]}
         assert by_account["me@gmail.com"]["authenticated"] is True
+        assert by_account["me@gmail.com"]["slot"] == "me-gmail"
         assert by_account["corp@example.com"]["authenticated"] is False
+        assert "slots" not in result
         assert "mode" in result
 
     def test_named_workspace_missing_returns_error(self):
-        result = check_auth(workspace="typo")
-        assert "error" in result
-        assert result["authenticated"] is False
+        result = auth_status(workspace="typo")
+        assert "typo" in result["error"]
 
-    def test_check_auth_reports_readonly_mode(self, monkeypatch):
+    def test_no_workspace_returns_error(self):
+        assert "iobox space create" in auth_status()["error"]
+
+    def test_reports_readonly_mode(self, monkeypatch):
         monkeypatch.setenv("IOBOX_MODE", "readonly")
-        with (
-            patch(f"{MODULE}.check_auth_status", return_value={"authenticated": True}),
-        ):
-            result = check_auth()
+        _save_space("personal", [_entry("me@gmail.com")], active=True)
+        result = auth_status()
         assert result["mode"] == "readonly"
         assert result["available_write_ops"] is False
         assert result["available_send_ops"] is False
         assert "mode_hint" in result
 
-    def test_check_auth_reports_dangerous_mode(self, monkeypatch):
+    def test_reports_dangerous_mode(self, monkeypatch):
         monkeypatch.setenv("IOBOX_MODE", "dangerous")
-        with (
-            patch(f"{MODULE}.check_auth_status", return_value={"authenticated": True}),
-        ):
-            result = check_auth()
+        _save_space("personal", [_entry("me@gmail.com")], active=True)
+        result = auth_status()
         assert result["mode"] == "dangerous"
         assert result["available_write_ops"] is True
         assert result["available_send_ops"] is True
         assert "mode_hint" not in result
+
+    def test_live_checks_signed_in_slots_only(self):
+        authed = _entry("me@gmail.com")
+        missing = _entry("other@gmail.com", number=2)
+        _give_token(authed)
+        _save_space("personal", [authed, missing], active=True)
+        with patch(
+            "iobox.providers.google.email.GmailProvider.get_profile",
+            return_value={"email": "me@gmail.com"},
+        ) as profile:
+            result = auth_status(live=True)
+        assert profile.call_count == 1
+        assert result["slots"]["me-gmail"] == {
+            "authenticated": True,
+            "account": "me@gmail.com",
+            "error": None,
+        }
+        assert result["slots"]["other-gmail"]["authenticated"] is False
+        assert "iobox space login" in result["slots"]["other-gmail"]["error"]
+
+    def test_live_reports_provider_errors(self):
+        entry = _entry("me@gmail.com")
+        _give_token(entry)
+        _save_space("personal", [entry], active=True)
+        with patch(
+            "iobox.providers.google.email.GmailProvider.get_profile",
+            side_effect=RuntimeError("expired"),
+        ):
+            slot = auth_status(live=True)["slots"]["me-gmail"]
+        assert slot == {"authenticated": False, "account": None, "error": "expired"}
 
 
 # ---------------------------------------------------------------------------
@@ -728,35 +751,27 @@ class TestCheckAuth:
 # ---------------------------------------------------------------------------
 
 
-def _make_workspace(events=None, files=None, messages=None):
-    """Build a minimal mock Workspace."""
-    ws = MagicMock()
-    ws.calendar_providers = []
-    ws.file_providers = []
-    ws.message_providers = []
-
+def _make_workspace(events=None, files=None):
+    """Build a Workspace with mock calendar/file providers and fan-out methods."""
+    ws = Workspace(name="test")
     if events is not None:
-        cal_slot = MagicMock()
-        cal_slot.name = "gcal"
-        cal_slot.provider.get_event.return_value = events[0] if events else {}
-        ws.calendar_providers = [cal_slot]
-        ws.list_events.return_value = events
-
+        cal = MagicMock()
+        cal.get_event.return_value = events[0] if events else {}
+        ws.calendar_providers = [ProviderSlot(name="gcal", provider=cal, mode="dangerous")]
+        ws.list_events = MagicMock(return_value=events)
     if files is not None:
-        file_slot = MagicMock()
-        file_slot.name = "gdrive"
-        file_slot.provider.get_file.return_value = files[0] if files else {}
-        file_slot.provider.get_file_content.return_value = "file content"
-        ws.file_providers = [file_slot]
-        ws.list_files.return_value = files
-
-    ws.search.return_value = []
+        drive = MagicMock()
+        drive.get_file.return_value = files[0] if files else {}
+        drive.get_file_content.return_value = "file content"
+        ws.file_providers = [ProviderSlot(name="gdrive", provider=drive, mode="dangerous")]
+        ws.list_files = MagicMock(return_value=files)
+    ws.search = MagicMock(return_value=[])
     return ws
 
 
 class TestSearchWorkspace:
     def test_no_workspace_returns_error(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = search_workspace("Q4 planning")
         assert len(result) == 1
         assert "error" in result[0]
@@ -779,7 +794,7 @@ class TestSearchWorkspace:
 
 class TestListEvents:
     def test_no_workspace_returns_error(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = list_events()
         assert len(result) == 1
         assert "error" in result[0]
@@ -802,13 +817,12 @@ class TestListEvents:
 
 class TestGetEvent:
     def test_no_workspace_returns_error(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = get_event("evt1")
         assert "error" in result
 
     def test_no_calendar_providers_returns_error(self):
-        ws = MagicMock()
-        ws.calendar_providers = []
+        ws = Workspace(name="test")
         with patch(f"{MODULE}._get_workspace", return_value=ws):
             result = get_event("evt1")
         assert "error" in result
@@ -828,7 +842,7 @@ class TestGetEvent:
 
 class TestListFiles:
     def test_no_workspace_returns_error(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = list_files("Q4 report")
         assert len(result) == 1
         assert "error" in result[0]
@@ -851,13 +865,12 @@ class TestListFiles:
 
 class TestGetFile:
     def test_no_workspace_returns_error(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = get_file("file1")
         assert "error" in result
 
     def test_no_file_providers_returns_error(self):
-        ws = MagicMock()
-        ws.file_providers = []
+        ws = Workspace(name="test")
         with patch(f"{MODULE}._get_workspace", return_value=ws):
             result = get_file("file1")
         assert "error" in result
@@ -877,7 +890,7 @@ class TestGetFile:
 
 class TestGetFileContent:
     def test_no_workspace_returns_error(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = get_file_content("file1")
         assert "error" in result
 
@@ -889,8 +902,7 @@ class TestGetFileContent:
         assert result["content"] == "file content"
 
     def test_get_file_content_no_file_providers(self):
-        ws = MagicMock()
-        ws.file_providers = []
+        ws = Workspace(name="test")
         with patch(f"{MODULE}._get_workspace", return_value=ws):
             result = get_file_content("file1")
         assert "error" in result
@@ -916,7 +928,7 @@ class TestSaveEvent:
         assert result["filepath"].endswith(".md")
 
     def test_save_event_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = save_event("e1")
         assert "error" in result
 
@@ -953,8 +965,7 @@ class TestCreateEvent:
         )
 
     def test_create_event_no_calendar_slots(self):
-        ws = MagicMock()
-        ws.calendar_providers = []
+        ws = Workspace(name="test")
         with patch(f"{MODULE}._get_workspace", return_value=ws):
             result = create_event("X", "2026-04-01", "2026-04-02")
         assert "error" in result
@@ -975,7 +986,7 @@ class TestUpdateEvent:
         )
 
     def test_update_event_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = update_event("e1", {"title": "X"})
         assert "error" in result
 
@@ -989,7 +1000,7 @@ class TestDeleteEvent:
         ws.calendar_providers[0].provider.delete_event.assert_called_once_with("e1")
 
     def test_delete_event_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = delete_event("e1")
         assert "error" in result
 
@@ -1007,7 +1018,7 @@ class TestRsvpEvent:
         ws.calendar_providers[0].provider.rsvp.assert_called_once_with("e1", "accepted")
 
     def test_rsvp_event_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = rsvp_event("e1", "accepted")
         assert "error" in result
 
@@ -1032,7 +1043,7 @@ class TestSaveFile:
         assert "name" in result
 
     def test_save_file_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = save_file("f1")
         assert "error" in result
 
@@ -1049,7 +1060,7 @@ class TestDownloadFile:
         assert target.read_bytes() == b"hello world"
 
     def test_download_file_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = download_file("f1", "/tmp/x")
         assert "error" in result
 
@@ -1103,7 +1114,7 @@ class TestCreateFolder:
         )
 
     def test_create_folder_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = create_folder("X")
         assert "error" in result
 
@@ -1124,18 +1135,6 @@ class TestListWorkspaces:
         ):
             result = list_workspaces()
         assert result == {"workspaces": ["personal", "work"], "active": "personal"}
-
-
-class TestGetActiveWorkspace:
-    def test_get_active_workspace(self):
-        with patch("iobox.space_config.get_active_space", return_value="personal"):
-            result = get_active_workspace()
-        assert result == {"active": "personal"}
-
-    def test_get_active_workspace_none(self):
-        with patch("iobox.space_config.get_active_space", return_value=None):
-            result = get_active_workspace()
-        assert result == {"active": None}
 
 
 class TestSetActiveWorkspace:
@@ -1159,26 +1158,22 @@ class TestSetActiveWorkspace:
 
 
 def _make_full_workspace():
-    """Build a workspace with all three slot types populated."""
-    ws = MagicMock()
-    ws.name = "personal"
+    """Build a workspace with one slot of each type (mock providers)."""
 
-    def _slot(name, tags, klass_name):
-        s = MagicMock()
-        s.name = name
-        s.tags = tags
-        s.provider = MagicMock()
-        s.provider.__class__.__name__ = klass_name
-        type(s.provider).__name__ = klass_name  # ensure type() reads correctly
-        return s
+    def provider(class_name):
+        return type(class_name, (MagicMock,), {})()
 
-    email_slot = _slot("personal-gmail", ["primary"], "GmailProvider")
-    cal_slot = _slot("personal-cal", [], "GoogleCalendarProvider")
-    file_slot = _slot("personal-drive", ["work"], "GoogleDriveProvider")
-
-    ws.email_providers = [email_slot]
-    ws.calendar_providers = [cal_slot]
-    ws.file_providers = [file_slot]
+    ws = Workspace(
+        name="personal",
+        email_providers=[
+            ProviderSlot("personal-gmail", provider("GmailProvider"), mode="dangerous")
+        ],
+        calendar_providers=[
+            ProviderSlot("personal-cal", provider("GoogleCalendarProvider"), mode="readonly")
+        ],
+        file_providers=[ProviderSlot("personal-drive", provider("GoogleDriveProvider"))],
+    )
+    ws.search_emails = MagicMock(return_value=[])
     return ws
 
 
@@ -1189,53 +1184,17 @@ class TestListProviderSlots:
             result = list_provider_slots()
         assert result["workspace"] == "personal"
         assert len(result["email"]) == 1
-        assert result["email"][0]["name"] == "personal-gmail"
-        assert result["email"][0]["tags"] == ["primary"]
-        assert "provider_class" in result["email"][0]
-        assert result["calendar"][0]["name"] == "personal-cal"
+        assert result["email"][0] == {
+            "name": "personal-gmail",
+            "mode": "dangerous",
+            "provider_class": "GmailProvider",
+        }
+        assert result["calendar"][0]["mode"] == "readonly"
         assert result["file"][0]["name"] == "personal-drive"
-        assert result["file"][0]["tags"] == ["work"]
 
     def test_list_provider_slots_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
+        with patch(f"{MODULE}.load_workspace", side_effect=NoWorkspaceError("No active workspace")):
             result = list_provider_slots()
-        assert "error" in result
-
-
-class TestWorkspaceAuthStatus:
-    def test_auth_status_success(self):
-        ws = _make_full_workspace()
-        ws.email_providers[0].provider.get_profile.return_value = {"emailAddress": "me@gmail.com"}
-        ws.calendar_providers[0].provider.get_profile.return_value = {
-            "emailAddress": "me@gmail.com"
-        }
-        ws.file_providers[0].provider.get_profile.return_value = {"email": "me@gmail.com"}
-        with patch(f"{MODULE}._get_workspace", return_value=ws):
-            result = workspace_auth_status()
-        assert result["workspace"] == "personal"
-        slots = result["slots"]
-        assert slots["personal-gmail"]["authenticated"] is True
-        assert slots["personal-gmail"]["account"] == "me@gmail.com"
-        assert slots["personal-gmail"]["error"] is None
-        assert slots["personal-drive"]["account"] == "me@gmail.com"
-
-    def test_auth_status_exception(self):
-        ws = _make_full_workspace()
-        ws.email_providers[0].provider.get_profile.side_effect = RuntimeError("expired")
-        ws.calendar_providers[0].provider.get_profile.return_value = {
-            "emailAddress": "me@gmail.com"
-        }
-        ws.file_providers[0].provider.get_profile.return_value = {"emailAddress": "me@gmail.com"}
-        with patch(f"{MODULE}._get_workspace", return_value=ws):
-            result = workspace_auth_status()
-        slot = result["slots"]["personal-gmail"]
-        assert slot["authenticated"] is False
-        assert slot["account"] is None
-        assert "expired" in slot["error"]
-
-    def test_auth_status_no_workspace(self):
-        with patch(f"{MODULE}._get_workspace", return_value=None):
-            result = workspace_auth_status()
         assert "error" in result
 
 
@@ -1246,11 +1205,11 @@ class TestWorkspaceAuthStatus:
 
 class TestEmailToolsWorkspaceRouting:
     def test_search_gmail_routes_via_workspace(self):
-        """search_gmail with workspace fans out via Workspace.search_emails."""
+        """search_emails with workspace fans out via Workspace.search_emails."""
         ws = _make_full_workspace()
         ws.search_emails.return_value = [{"message_id": "m1", "from_": "x@y.com"}]
         with patch(f"{MODULE}._get_workspace", return_value=ws):
-            result = search_gmail("hello", workspace="personal")
+            result = search_emails("hello", workspace="personal")
         assert len(result) == 1
         assert result[0]["from"] == "x@y.com"
         ws.search_emails.assert_called_once()
@@ -1259,7 +1218,7 @@ class TestEmailToolsWorkspaceRouting:
         ws = _make_full_workspace()
         ws.search_emails.return_value = []
         with patch(f"{MODULE}._get_workspace", return_value=ws):
-            search_gmail("hello", provider="personal-gmail")
+            search_emails("hello", provider="personal-gmail")
         _, kwargs = ws.search_emails.call_args
         assert kwargs["providers"] == ["personal-gmail"]
 
@@ -1282,27 +1241,40 @@ class TestEmailToolsWorkspaceRouting:
         assert "nonexistent" in result["error"]
         ws.email_providers[0].provider.send_message.assert_not_called()
 
-    def test_search_gmail_legacy_fallback(self):
-        """No workspace + no provider → legacy _get_gmail_provider() path."""
+    def test_single_email_slot_is_used_without_provider(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1", "from_": "x"}]
-        with (
-            patch(f"{MODULE}._get_workspace", return_value=None),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
-        ):
-            result = search_gmail("hello")
-        assert result == [{"message_id": "m1", "from": "x"}]
-        provider.search_emails.assert_called_once()
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            assert send_email("bob@example.com", "Hi", "Body")["id"] == "sent-1"
+            result = search_emails("hello")
+        assert [(r["message_id"], r["from"], r["slot"]) for r in result] == [
+            ("m1", "x", "personal")
+        ]
 
-    def test_send_email_legacy_fallback(self):
-        provider = _make_provider()
-        with (
-            patch(f"{MODULE}._get_workspace", return_value=None),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
-        ):
+    def test_several_email_slots_need_provider_for_single_item_tools(self):
+        a, b = _make_provider(), _make_provider()
+        ws = Workspace(
+            name="t",
+            email_providers=[
+                ProviderSlot("a", a, mode="dangerous"),
+                ProviderSlot("b", b, mode="dangerous"),
+            ],
+        )
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
             result = send_email("bob@example.com", "Hi", "Body")
-        assert result["id"] == "sent-1"
-        provider.send_message.assert_called_once()
+        assert "several email accounts (a, b)" in result["error"]
+        a.send_message.assert_not_called()
+        b.send_message.assert_not_called()
+
+    def test_slot_mode_limits_tools(self):
+        provider = _make_provider()
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="standard")):
+            sent = send_email("bob@example.com", "Hi", "Body")
+            labelled = modify_labels("m1", star=True)
+        assert "'personal' is a standard account" in sent["error"]
+        assert "iobox space mode" in sent["error"]
+        provider.send_message.assert_not_called()
+        assert labelled["status"] == "modified"
 
 
 # ---------------------------------------------------------------------------
@@ -1311,85 +1283,26 @@ class TestEmailToolsWorkspaceRouting:
 
 
 class TestWorkspaceLoading:
-    def test_default_fn_no_workspace_returns_none(self):
-        from iobox.mcp_server import _default_workspace_fn
-
-        with patch("iobox.space_config.get_active_space", return_value=None):
-            assert _default_workspace_fn(None) is None
-
-    def test_default_fn_named_missing_raises(self):
-        from iobox.mcp_server import WorkspaceLoadError, _default_workspace_fn
-
-        with (
-            patch("iobox.space_config.get_active_space", return_value=None),
-            patch("iobox.space_config.load_space", side_effect=FileNotFoundError("nope")),
+    def test_no_workspace_is_an_error_for_every_kind_of_tool(self):
+        for result in (
+            send_email("bob@example.com", "Hi", "Body"),
+            search_emails("hello")[0],
+            list_events()[0],
+            get_file("f1"),
+            search_workspace("x")[0],
         ):
-            try:
-                _default_workspace_fn("typo")
-            except WorkspaceLoadError as exc:
-                assert "typo" in str(exc)
-            else:
-                raise AssertionError("expected WorkspaceLoadError")
+            assert "iobox space create" in result["error"]
 
-    def test_default_fn_active_unloadable_raises(self):
-        from iobox.mcp_server import WorkspaceLoadError, _default_workspace_fn
+    def test_misspelled_workspace_is_an_error(self):
+        _save_space("personal", [_entry("me@gmail.com")], active=True)
+        result = send_email("bob@example.com", "Hi", "Body", workspace="typo")
+        assert "Workspace 'typo' not found" in result["error"]
+        assert "personal" in result["error"]
 
+    def test_unloadable_active_workspace_is_an_error(self):
         with (
             patch("iobox.space_config.get_active_space", return_value="work"),
             patch("iobox.space_config.load_space", side_effect=ValueError("bad toml")),
-        ):
-            try:
-                _default_workspace_fn(None)
-            except WorkspaceLoadError as exc:
-                assert "work" in str(exc)
-            else:
-                raise AssertionError("expected WorkspaceLoadError")
-
-    def test_get_workspace_passes_name_without_retry(self):
-        import iobox.mcp_server as srv
-
-        calls = []
-
-        def factory(name):
-            calls.append(name)
-            raise TypeError("boom")
-
-        with patch.object(srv, "_workspace_factory", factory):
-            try:
-                srv._get_workspace("work")
-            except TypeError:
-                pass
-            else:
-                raise AssertionError("TypeError should propagate, not retry")
-        assert calls == ["work"]
-
-    def test_send_email_misspelled_workspace_does_not_fall_back(self):
-        provider = _make_provider()
-        with (
-            patch("iobox.space_config.get_active_space", return_value=None),
-            patch("iobox.space_config.load_space", side_effect=FileNotFoundError("nope")),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
-        ):
-            result = send_email("bob@example.com", "Hi", "Body", workspace="typo")
-        assert "error" in result
-        assert "typo" in result["error"]
-        provider.send_message.assert_not_called()
-
-    def test_search_gmail_misspelled_workspace_does_not_fall_back(self):
-        provider = _make_provider()
-        with (
-            patch("iobox.space_config.get_active_space", return_value=None),
-            patch("iobox.space_config.load_space", side_effect=FileNotFoundError("nope")),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
-        ):
-            result = search_gmail("hello", workspace="typo")
-        assert len(result) == 1 and "error" in result[0]
-        provider.search_emails.assert_not_called()
-
-    def test_list_events_unloadable_workspace_returns_error(self):
-        with (
-            patch("iobox.space_config.get_active_space", return_value="work"),
-            patch("iobox.space_config.load_space", side_effect=ValueError("bad")),
         ):
             result = list_events()
         assert len(result) == 1 and "work" in result[0]["error"]
@@ -1397,17 +1310,18 @@ class TestWorkspaceLoading:
     def test_workspace_without_email_slots_errors(self):
         ws = _make_full_workspace()
         ws.email_providers = []
-        provider = _make_provider()
-        with (
-            patch(f"{MODULE}._get_workspace", return_value=ws),
-            patch(f"{MODULE}._get_gmail_provider", return_value=provider),
-        ):
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
             sent = send_email("bob@example.com", "Hi", "Body")
-            found = search_gmail("hello")
-        assert "error" in sent
-        assert "error" in found[0]
-        provider.send_message.assert_not_called()
-        provider.search_emails.assert_not_called()
+            found = search_emails("hello")
+        assert "no email accounts" in sent["error"]
+        assert "no email accounts" in found[0]["error"]
+
+    def test_get_workspace_loads_named_space_from_disk(self):
+        from iobox.mcp_server._core import _get_workspace
+
+        _save_space("personal", [_entry("me@gmail.com")])
+        ws = _get_workspace("personal")
+        assert [s.name for s in ws.email_providers] == ["me-gmail"]
 
 
 # ---------------------------------------------------------------------------
@@ -1417,19 +1331,19 @@ class TestWorkspaceLoading:
 
 class TestConfinePath:
     def test_relative_resolves_under_root(self, mcp_root):
-        from iobox.mcp_server import _confine_path
+        from iobox.mcp_server._paths import _confine_path
 
         assert _confine_path("a/b.txt") == mcp_root / "a" / "b.txt"
         assert _confine_path(None) == mcp_root
         assert _confine_path(".") == mcp_root
 
     def test_absolute_inside_root_allowed(self, mcp_root):
-        from iobox.mcp_server import _confine_path
+        from iobox.mcp_server._paths import _confine_path
 
         assert _confine_path(str(mcp_root / "x.bin")) == mcp_root / "x.bin"
 
     def test_traversal_rejected(self):
-        from iobox.mcp_server import PathNotAllowedError, _confine_path
+        from iobox.mcp_server._paths import PathNotAllowedError, _confine_path
 
         with pytest.raises(PathNotAllowedError):
             _confine_path("../escape.txt")
@@ -1437,7 +1351,7 @@ class TestConfinePath:
             _confine_path("sub/../../escape.txt")
 
     def test_absolute_outside_rejected(self, tmp_path):
-        from iobox.mcp_server import PathNotAllowedError, _confine_path
+        from iobox.mcp_server._paths import PathNotAllowedError, _confine_path
 
         with pytest.raises(PathNotAllowedError):
             _confine_path(str(tmp_path / "elsewhere.txt"))
@@ -1445,7 +1359,7 @@ class TestConfinePath:
             _confine_path("/etc/passwd")
 
     def test_symlink_escape_rejected(self, mcp_root, tmp_path):
-        from iobox.mcp_server import PathNotAllowedError, _confine_path
+        from iobox.mcp_server._paths import PathNotAllowedError, _confine_path
 
         outside = tmp_path / "outside"
         outside.mkdir()
@@ -1460,13 +1374,14 @@ class TestConfinePath:
             _confine_path("linkdir/new.bin")
 
     def test_iobox_home_denied_even_when_root_contains_it(self, tmp_path, monkeypatch):
-        from iobox.mcp_server import PathNotAllowedError, _confine_path
+        from iobox.mcp_server._paths import PathNotAllowedError, _confine_path
 
         home = tmp_path / "home"
         (home / ".iobox" / "tokens" / "me").mkdir(parents=True)
         (home / ".iobox" / "tokens" / "me" / "token_standard.json").write_text("{}")
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("IOBOX_MCP_ROOT", str(home))
+        monkeypatch.setattr("iobox.space_config.IOBOX_HOME", home / ".iobox")
         with pytest.raises(PathNotAllowedError):
             _confine_path("~/.iobox/tokens/me/token_standard.json")
         with pytest.raises(PathNotAllowedError):
@@ -1475,16 +1390,18 @@ class TestConfinePath:
             _confine_path(".iobox")
         assert _confine_path("notes/a.md") == Path(os.path.realpath(home)) / "notes" / "a.md"
 
-    def test_legacy_credentials_denied(self, mcp_root, monkeypatch):
-        from iobox.mcp_server import PathNotAllowedError, _confine_path
+    def test_relocated_home_and_client_secrets_denied(self, mcp_root, monkeypatch):
+        from iobox.mcp_server._paths import PathNotAllowedError, _confine_path
 
-        monkeypatch.setenv("CREDENTIALS_DIR", str(mcp_root))
-        for name in ("credentials.json", "token.json", "o365_token.txt", "tokens/a/t.json"):
+        monkeypatch.setattr("iobox.space_config.IOBOX_HOME", mcp_root / "state")
+        monkeypatch.setenv("IOBOX_GOOGLE_CLIENT_SECRETS", str(mcp_root / "client.json"))
+        for name in ("state/tokens/a/token_standard.json", "state", "client.json"):
             with pytest.raises(PathNotAllowedError):
                 _confine_path(name)
+        assert _confine_path("credentials.json") == mcp_root / "credentials.json"
 
     def test_root_created_on_demand(self, tmp_path, monkeypatch):
-        from iobox.mcp_server import _mcp_root
+        from iobox.mcp_server._paths import _mcp_root
 
         target = tmp_path / "fresh" / "root"
         monkeypatch.setenv("IOBOX_MCP_ROOT", str(target))
@@ -1492,7 +1409,7 @@ class TestConfinePath:
         assert target.is_dir()
 
     def test_default_root_is_home_iobox(self, tmp_path, monkeypatch):
-        from iobox.mcp_server import _mcp_root
+        from iobox.mcp_server._paths import _mcp_root
 
         monkeypatch.delenv("IOBOX_MCP_ROOT", raising=False)
         monkeypatch.setenv("HOME", str(tmp_path))
@@ -1504,7 +1421,7 @@ class TestDownloadConfinement:
         from iobox.mcp_server import download_email_attachment
 
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = download_email_attachment("m1", "a1", output_path=str(tmp_path / "x.bin"))
         assert "error" in result
         provider.download_attachment.assert_not_called()
@@ -1514,7 +1431,7 @@ class TestDownloadConfinement:
 
         provider = _make_provider()
         provider.download_attachment.return_value = b"data"
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = download_email_attachment("m1", "a1", output_path="att/x.bin")
         assert result == {"filepath": str(mcp_root / "att" / "x.bin"), "bytes_written": 4}
         assert (mcp_root / "att" / "x.bin").read_bytes() == b"data"
@@ -1526,7 +1443,7 @@ class TestDownloadConfinement:
         existing.write_bytes(b"original")
         provider = _make_provider()
         provider.download_attachment.return_value = b"new"
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = download_email_attachment("m1", "a1", output_path="keep.txt")
         assert "error" in result
         assert existing.read_bytes() == b"original"
@@ -1536,7 +1453,7 @@ class TestDownloadConfinement:
 
         provider = _make_provider()
         provider.download_attachment.return_value = b"hi"
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = download_email_attachment("m1", "a1", return_base64=True)
         assert result["data"] == "aGk="
 
@@ -1558,7 +1475,7 @@ class TestDownloadConfinement:
 
     def test_save_email_output_dir_outside_root_refused(self, tmp_path):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = save_email("m1", output_dir=str(tmp_path / "elsewhere"))
         assert "error" in result
         assert not (tmp_path / "elsewhere").exists()
@@ -1567,8 +1484,8 @@ class TestDownloadConfinement:
         provider = _make_provider()
         provider.get_thread.return_value = [{"subject": "S", "message_id": "m1", "from_": "x"}]
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.convert_thread_to_markdown", return_value="# T"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{EMAIL}.convert_thread_to_markdown", return_value="# T"),
         ):
             result = save_thread("x/../../../escape", output_dir="out")
         assert isinstance(result, dict) and "error" in result
@@ -1579,8 +1496,8 @@ class TestOutgoingFileConfinement:
         secret = tmp_path / "secret.txt"
         secret.write_text("s")
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = create_gmail_draft("a@b.com", "S", "B", attachments=[str(secret)])
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = create_draft("a@b.com", "S", "B", attachments=[str(secret)])
         assert "error" in result
         provider.create_draft.assert_not_called()
 
@@ -1591,16 +1508,17 @@ class TestOutgoingFileConfinement:
         token.write_text("{}")
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.setenv("IOBOX_MCP_ROOT", str(home))
+        monkeypatch.setattr("iobox.space_config.IOBOX_HOME", home / ".iobox")
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = send_email("a@b.com", "S", "B", attachments=[str(token)])
         assert "error" in result
         provider.send_message.assert_not_called()
 
     def test_missing_attachment_refused(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = create_gmail_draft("a@b.com", "S", "B", attachments=["nope.pdf"])
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = create_draft("a@b.com", "S", "B", attachments=["nope.pdf"])
         assert "error" in result
 
     def test_upload_outside_root_refused(self, tmp_path):
@@ -1632,28 +1550,30 @@ class TestModeAllowlists:
     def test_send_gmail_draft_is_dangerous_only(self):
         from iobox.modes import MCP_TOOLS_BY_MODE, AccessMode
 
-        assert "send_gmail_draft" not in MCP_TOOLS_BY_MODE[AccessMode.readonly]
-        assert "send_gmail_draft" not in MCP_TOOLS_BY_MODE[AccessMode.standard]
-        assert "send_gmail_draft" in MCP_TOOLS_BY_MODE[AccessMode.dangerous]
+        assert "send_draft" not in MCP_TOOLS_BY_MODE[AccessMode.readonly]
+        assert "send_draft" not in MCP_TOOLS_BY_MODE[AccessMode.standard]
+        assert "send_draft" in MCP_TOOLS_BY_MODE[AccessMode.dangerous]
 
     def test_standard_has_no_outbound_mail_tool(self):
         from iobox.modes import MCP_TOOLS_BY_MODE, AccessMode
 
-        outbound = {"send_email", "send_gmail_draft", "forward_gmail", "batch_forward_gmail"}
+        outbound = {"send_email", "send_draft", "forward_email", "batch_forward_emails"}
         assert not outbound & MCP_TOOLS_BY_MODE[AccessMode.standard]
 
-    def test_check_auth_standard_reports_no_send(self, monkeypatch):
+    def test_auth_status_standard_reports_no_send(self, monkeypatch):
         monkeypatch.setenv("IOBOX_MODE", "standard")
-        with (
-            patch(f"{MODULE}.check_auth_status", return_value={"authenticated": True}),
-        ):
-            result = check_auth()
+        _save_space("personal", [_entry("me@gmail.com")], active=True)
+        result = auth_status()
         assert result["available_write_ops"] is True
         assert result["available_send_ops"] is False
         assert "dangerous" in result["mode_hint"]
 
     def test_capabilities_match_registered_tools(self, monkeypatch):
-        from iobox.mcp_server import _SEND_OP_TOOLS, _WRITE_OP_TOOLS, _mode_capabilities
+        from iobox.mcp_server._workspace_tools import (
+            _SEND_OP_TOOLS,
+            _WRITE_OP_TOOLS,
+            _mode_capabilities,
+        )
         from iobox.modes import MCP_TOOLS_BY_MODE, AccessMode
 
         for mode in AccessMode:
@@ -1672,9 +1592,9 @@ class TestModeAllowlists:
 def _batch_calls():
     """(tool, kwargs) for each destructive batch tool."""
     return [
-        (batch_trash_gmail, {}),
-        (batch_forward_gmail, {"to": "bob@example.com"}),
-        (batch_modify_gmail_labels, {"archive": True}),
+        (batch_trash_emails, {}),
+        (batch_forward_emails, {"to": "bob@example.com"}),
+        (batch_modify_labels, {"archive": True}),
     ]
 
 
@@ -1683,7 +1603,7 @@ class TestBatchGuardRails:
     def test_empty_query_refused(self, query):
         for tool, extra in _batch_calls():
             provider = _make_provider()
-            with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+            with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
                 result = tool(query, **extra)
             assert "error" in result, tool.__name__
             provider.search_emails.assert_not_called()
@@ -1692,7 +1612,7 @@ class TestBatchGuardRails:
     def test_days_below_one_refused(self, days):
         for tool, extra in _batch_calls():
             provider = _make_provider()
-            with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+            with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
                 result = tool("from:x@y.com", days=days, **extra)
             assert "error" in result, tool.__name__
             provider.search_emails.assert_not_called()
@@ -1700,23 +1620,23 @@ class TestBatchGuardRails:
     def test_forward_explicit_start_date_allows_days_zero(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_forward_gmail(
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_forward_emails(
                 "subject:x", "bob@example.com", days=0, start_date="2024/01/01"
             )
         assert result["forwarded_count"] == 1
 
     def test_invalid_date_refused(self):
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_forward_gmail("subject:x", "bob@example.com", start_date="soon")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_forward_emails("subject:x", "bob@example.com", start_date="soon")
         assert "error" in result
 
     def test_max_results_clamped(self):
         for tool, extra in _batch_calls():
             provider = _make_provider()
             provider.search_emails.return_value = [{"message_id": f"m{i}"} for i in range(150)]
-            with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+            with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
                 result = tool("from:x@y.com", max_results=100000, **extra)
             query = provider.search_emails.call_args[0][0]
             assert query.max_results == 100, tool.__name__
@@ -1727,8 +1647,8 @@ class TestBatchGuardRails:
         from datetime import date, timedelta
 
         provider = _make_provider()
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            batch_trash_gmail("from:x@y.com", days=3)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            batch_trash_emails("from:x@y.com", days=3)
         query = provider.search_emails.call_args[0][0]
         assert query.after == date.today() - timedelta(days=3)
 
@@ -1742,19 +1662,21 @@ class TestBatchPartialFailure:
             {"message_id": "m3"},
         ]
         provider.trash.side_effect = [None, RuntimeError("rate limited"), None]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_trash_gmail("from:x@y.com")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_trash_emails("from:x@y.com")
         assert result["trashed_count"] == 2
         assert result["matched_count"] == 3
         assert result["succeeded"] == ["m1", "m3"]
-        assert result["failed"] == [{"message_id": "m2", "error": "rate limited"}]
+        assert result["failed"] == [
+            {"message_id": "m2", "slot": "personal", "error": "rate limited"}
+        ]
 
     def test_forward_continues_after_failure(self):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}, {"message_id": "m2"}]
         provider.forward_message.side_effect = [RuntimeError("boom"), {"message_id": "f2"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_forward_gmail("from:x@y.com", "bob@example.com")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_forward_emails("from:x@y.com", "bob@example.com")
         assert result["forwarded_count"] == 1
         assert result["succeeded"] == ["m2"]
         assert result["failed"][0]["message_id"] == "m1"
@@ -1763,11 +1685,11 @@ class TestBatchPartialFailure:
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}, {"message_id": "m2"}]
         provider.archive.side_effect = [None, RuntimeError("gone")]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
-            result = batch_modify_gmail_labels("from:x@y.com", archive=True)
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = batch_modify_labels("from:x@y.com", archive=True)
         assert result["modified_count"] == 1
         assert result["succeeded"] == ["m1"]
-        assert result["failed"] == [{"message_id": "m2", "error": "gone"}]
+        assert result["failed"] == [{"message_id": "m2", "slot": "personal", "error": "gone"}]
 
     def test_save_by_query_reports_failed(self):
         provider = _make_provider()
@@ -1777,14 +1699,14 @@ class TestBatchPartialFailure:
             {"message_id": "m2", "error": "Not found"},
         ]
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.check_for_duplicates", return_value=[]),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# Email"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="email.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{BATCH}.check_for_duplicates", return_value=[]),
+            patch(f"{BATCH}.convert_email_to_markdown", return_value="# Email"),
+            patch(f"{BATCH}.save_email_to_markdown", return_value="email.md"),
         ):
             result = save_emails_by_query("in:inbox")
         assert result["saved_count"] == 1
-        assert result["failed"] == [{"message_id": "m2", "error": "Not found"}]
+        assert result["failed"] == [{"message_id": "m2", "slot": "personal", "error": "Not found"}]
 
 
 # ---------------------------------------------------------------------------
@@ -1793,7 +1715,7 @@ class TestBatchPartialFailure:
 
 
 class TestNoInteractiveAuth:
-    def test_workspace_auth_status_matches_deduplicated_slot_names(self):
+    def test_auth_status_live_matches_deduplicated_slot_names(self):
         """Legacy configs with duplicate slugs get renamed slots (x, x-2)."""
         from iobox.workspace import Workspace
 
@@ -1809,14 +1731,14 @@ class TestNoInteractiveAuth:
             profile.return_value = {"emailAddress": "tim@gmail.com"}
             ws = Workspace.from_config(load_space("personal"))
             with patch(f"{MODULE}._get_workspace", return_value=ws):
-                result = workspace_auth_status()
+                result = auth_status(live=True)
 
         assert [s.name for s in ws.email_providers] == ["tim-gmail", "tim-gmail-2"]
         assert result["slots"]["tim-gmail"]["authenticated"] is True
         assert result["slots"]["tim-gmail-2"]["authenticated"] is False
         assert profile.call_count == 1
 
-    def test_workspace_auth_status_skips_slots_without_token(self):
+    def test_auth_status_live_skips_slots_without_token(self):
         authed = _entry("me@gmail.com", scopes=("email", "drive"))
         missing = _entry("other@gmail.com", scopes=("email",), number=2)
         _give_token(authed)
@@ -1840,7 +1762,7 @@ class TestNoInteractiveAuth:
         ws.file_providers = [slots[f"{authed.slug}-drive"]]
 
         with patch(f"{MODULE}._get_workspace", return_value=ws):
-            result = workspace_auth_status()
+            result = auth_status(live=True)
 
         assert result["slots"][authed.slug]["authenticated"] is True
         assert result["slots"][f"{authed.slug}-drive"]["authenticated"] is True
@@ -1853,10 +1775,10 @@ class TestNoInteractiveAuth:
         provider.search_emails.return_value = [{"message_id": "m1"}]
         provider.batch_get_emails.return_value = [{"message_id": "m1", "from_": "x"}]
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.check_for_duplicates", return_value=[]),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# E"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="e.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{BATCH}.check_for_duplicates", return_value=[]),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# E"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="e.md"),
             patch("iobox.providers.google.auth.get_gmail_service") as legacy,
         ):
             result = save_emails_by_query("in:inbox", output_dir="sync", sync=True)
@@ -1888,10 +1810,10 @@ class TestNoInteractiveAuth:
         provider.search_emails.return_value = [{"message_id": "m-old"}, {"message_id": "m-new"}]
         provider.batch_get_emails.return_value = [{"message_id": "m-new", "from_": "x"}]
         with (
-            patch(f"{MODULE}._resolve_email_provider", return_value=provider),
-            patch(f"{MODULE}.check_for_duplicates", return_value=[]),
-            patch(f"{MODULE}.convert_email_to_markdown", return_value="# E"),
-            patch(f"{MODULE}.save_email_to_markdown", return_value="e.md"),
+            patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
+            patch(f"{BATCH}.check_for_duplicates", return_value=[]),
+            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# E"),
+            patch(f"{EMAIL}.save_email_to_markdown", return_value="e.md"),
         ):
             result = save_emails_by_query("in:inbox", output_dir="sync", sync=True)
 
@@ -1918,7 +1840,7 @@ class TestGetEmailsAlignment:
             {"message_id": "m3", "from_": "c", "subject": "C"},
         ]
         provider.get_email_content.side_effect = KeyError("m2 not found")
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "m2", "m3"])
         assert [r["message_id"] for r in result] == ["m1", "m2", "m3"]
         assert "error" in result[1]
@@ -1930,7 +1852,7 @@ class TestGetEmailsAlignment:
             {"message_id": "m2", "from_": "b"},
             {"message_id": "m1", "from_": "a"},
         ]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "m2"])
         assert [r["from"] for r in result] == ["a", "b"]
 
@@ -1938,7 +1860,7 @@ class TestGetEmailsAlignment:
         provider = _make_provider()
         provider.batch_get_emails.return_value = [{"message_id": "m1", "from_": "a"}]
         provider.get_email_content.return_value = {"message_id": "m2", "from_": "b"}
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "m2"])
         assert result[1] == {"message_id": "m2", "from": "b"}
 
@@ -1952,7 +1874,7 @@ class TestGetEmailsAlignment:
             return {"message_id": mid, "from_": "x"}
 
         provider.get_email_content.side_effect = _one
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "bad", "m2"])
         assert [r["message_id"] for r in result] == ["m1", "bad", "m2"]
         assert result[1] == {"message_id": "bad", "error": "nope"}
@@ -1961,7 +1883,7 @@ class TestGetEmailsAlignment:
     def test_duplicate_ids_each_get_an_entry(self):
         provider = _make_provider()
         provider.batch_get_emails.return_value = [{"message_id": "m1", "from_": "a"}]
-        with patch(f"{MODULE}._resolve_email_provider", return_value=provider):
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
             result = get_emails(["m1", "m1"])
         assert len(result) == 2
 
@@ -2120,5 +2042,96 @@ class TestFanOutSlotReporting:
             result = list_events(provider="wrok-gmail-cal")
 
         assert len(result) == 1
-        assert "Unknown provider slot 'wrok-gmail-cal'" in result[0]["error"]
+        assert "No calendar account 'wrok-gmail-cal'" in result[0]["error"]
         assert "me-gmail-cal" in result[0]["error"]
+
+
+# ---------------------------------------------------------------------------
+# Tool surface and batch routing across accounts
+# ---------------------------------------------------------------------------
+
+
+class TestToolSurface:
+    def test_every_tool_is_in_a_mode_table_and_vice_versa(self):
+        from iobox.mcp_server import _ALL_TOOLS
+        from iobox.modes import MCP_TOOLS_BY_MODE, AccessMode
+
+        assert set(_ALL_TOOLS) == MCP_TOOLS_BY_MODE[AccessMode.dangerous]
+
+    def test_no_gmail_specific_tool_names(self):
+        from iobox.mcp_server import _ALL_TOOLS
+
+        assert not [name for name in _ALL_TOOLS if "gmail" in name]
+
+    def test_tier_changes(self):
+        from iobox.modes import MCP_TOOLS_BY_MODE, AccessMode
+
+        assert "delete_file" not in MCP_TOOLS_BY_MODE[AccessMode.standard]
+        assert "delete_file" in MCP_TOOLS_BY_MODE[AccessMode.dangerous]
+        assert "untrash_email" in MCP_TOOLS_BY_MODE[AccessMode.standard]
+        assert "untrash_email" not in MCP_TOOLS_BY_MODE[AccessMode.readonly]
+
+
+class TestBatchAcrossAccounts:
+    def _ws(self, mode_b="dangerous"):
+        a, b = _make_provider(), _make_provider()
+        a.search_emails.return_value = [{"message_id": "a1", "date": "2026-03-02"}]
+        b.search_emails.return_value = [{"message_id": "b1", "date": "2026-03-01"}]
+        ws = Workspace(
+            name="t",
+            email_providers=[
+                ProviderSlot("a", a, mode="dangerous"),
+                ProviderSlot("b", b, mode=mode_b),
+            ],
+        )
+        return ws, a, b
+
+    def test_batch_trash_acts_through_each_messages_slot(self):
+        ws, a, b = self._ws()
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
+            result = batch_trash_emails("from:x")
+        assert result["trashed_count"] == 2
+        a.trash.assert_called_once_with("a1")
+        b.trash.assert_called_once_with("b1")
+
+    def test_batch_respects_each_slots_mode(self):
+        ws, a, b = self._ws(mode_b="standard")
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
+            result = batch_trash_emails("from:x")
+        assert result["succeeded"] == ["a1"]
+        assert result["failed"][0]["message_id"] == "b1"
+        assert "standard account" in result["failed"][0]["error"]
+        b.trash.assert_not_called()
+
+    def test_batch_reports_failed_slot_search(self):
+        ws, a, b = self._ws()
+        b.search_emails.side_effect = RuntimeError("revoked")
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
+            result = batch_modify_labels("from:x", star=True)
+        assert result["modified_count"] == 1
+        assert result["slot_errors"] == {"b": "revoked"}
+
+    def test_save_emails_by_query_fetches_from_each_slot(self):
+        ws, a, b = self._ws()
+        a.batch_get_emails.return_value = [{"message_id": "a1", "subject": "A", "from_": "x"}]
+        b.batch_get_emails.return_value = [{"message_id": "b1", "subject": "B", "from_": "y"}]
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
+            result = save_emails_by_query("from:x")
+        assert result["saved_count"] == 2
+        a.batch_get_emails.assert_called_once_with(["a1"], preferred_content_type="text/html")
+        b.batch_get_emails.assert_called_once_with(["b1"], preferred_content_type="text/html")
+
+    def test_end_date_is_inclusive(self):
+        ws, a, _ = self._ws()
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
+            search_emails("x", start_date="2026-01-01", end_date="2026-01-31", provider="a")
+        q = a.search_emails.call_args[0][0]
+        from datetime import date
+
+        assert (q.after, q.before) == (date(2026, 1, 1), date(2026, 2, 1))
+
+    def test_bad_date_is_an_error(self):
+        ws, _, _ = self._ws()
+        with patch(f"{MODULE}._get_workspace", return_value=ws):
+            result = search_emails("x", start_date="last week")
+        assert "Invalid date" in result[0]["error"]

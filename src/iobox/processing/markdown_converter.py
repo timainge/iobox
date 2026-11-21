@@ -301,3 +301,15 @@ def strip_html_tags(html_content: str) -> str:
     clean_text = re.sub(r"\s+", " ", clean_text)
 
     return clean_text.strip()
+
+
+def email_data_to_dict(data: Any) -> dict[str, Any]:
+    """Return a copy of provider ``EmailData`` with the sender under ``"from"``.
+
+    Providers store the sender under ``from_`` (``from`` is a Python keyword);
+    the Markdown converters, file manager and MCP results use ``from``.
+    """
+    result = dict(data)
+    if "from_" in result and "from" not in result:
+        result["from"] = result.pop("from_")
+    return result

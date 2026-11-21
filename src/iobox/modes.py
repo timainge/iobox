@@ -119,43 +119,52 @@ def required_mode(name: str, table: "dict[AccessMode, set[str]]") -> "AccessMode
     return next((m for m in AccessMode if name in table[m]), None)
 
 
-# CLI command names allowed per mode (typer subcommand names).
+# CLI command names allowed per mode.
 #
-# Top-level commands are listed by name.  The ``events`` and ``files`` command
-# groups are always reachable, but each of their subcommands is gated
-# individually via a qualified name ("events delete", "files upload", ...),
-# mirroring the MCP tool tiers below.
-# "space" and "workspace" are always allowed — they only manage local config.
+# Top-level commands are listed by name; subcommands of the ``email``,
+# ``events`` and ``files`` groups are gated individually by their qualified
+# name ("email send", "email draft create", "events delete", ...), mirroring
+# the MCP tool tiers below. ``space`` only manages local config and is always
+# allowed. The same tables give each operation's required *slot* mode: an
+# account added as ``readonly`` can never run a ``standard`` command.
 _READONLY_CLI = {
-    "search",
-    "save",
-    "auth-status",
     "version",
-    "draft-list",
+    "search",
     "space",
-    "workspace",
-    # Calendar / file groups (subcommands gated below)
+    "email",
+    "email search",
+    "email get",
+    "email save",
+    "email draft",
+    "email draft list",
     "events",
-    "files",
     "events list",
     "events get",
     "events save",
+    "files",
     "files list",
     "files get",
     "files save",
 }
 _STANDARD_CLI = _READONLY_CLI | {
-    "draft-create",
-    "draft-delete",
-    "label",
+    "email label",
+    "email untrash",
+    "email draft create",
+    "email draft delete",
     "events create",
     "events rsvp",
     "files upload",
     "files mkdir",
+}
+# Outbound mail (including sending a draft) and deletion are dangerous.
+_DANGEROUS_CLI = _STANDARD_CLI | {
+    "email send",
+    "email forward",
+    "email trash",
+    "email draft send",
+    "events delete",
     "files delete",
 }
-# draft-send sends mail, so it sits with send/forward (matches send_gmail_draft in MCP).
-_DANGEROUS_CLI = _STANDARD_CLI | {"send", "draft-send", "forward", "trash", "events delete"}
 
 CLI_COMMANDS_BY_MODE: dict[AccessMode, set[str]] = {
     AccessMode.readonly: _READONLY_CLI,
@@ -166,16 +175,16 @@ CLI_COMMANDS_BY_MODE: dict[AccessMode, set[str]] = {
 # MCP tool function names allowed per mode.
 _READONLY_MCP = {
     # Email reads + saves
-    "search_gmail",
+    "search_emails",
     "get_email",
     "get_emails",
     "save_email",
     "save_thread",
     "save_emails_by_query",
     "download_email_attachment",
-    "list_gmail_drafts",
-    "check_auth",
-    # Workspace cross-type
+    "list_drafts",
+    "list_labels",
+    # Cross-type search
     "search_workspace",
     "semantic_search_workspace",
     # Calendar reads + saves
@@ -188,22 +197,20 @@ _READONLY_MCP = {
     "get_file_content",
     "save_file",
     "download_file",
-    # Label discovery
-    "list_labels",
     # Workspace discovery + auth
     "list_workspaces",
-    "get_active_workspace",
     "list_provider_slots",
-    "workspace_auth_status",
+    "auth_status",
 }
 _STANDARD_MCP = _READONLY_MCP | {
     # Email writes (drafts can be created/deleted, but sending one is
-    # outbound mail and lives in dangerous)
-    "create_gmail_draft",
-    "delete_gmail_draft",
+    # outbound mail and lives in dangerous). Untrash is a recovery action.
+    "create_draft",
+    "delete_draft",
     "create_label",
     "modify_labels",
-    "batch_modify_gmail_labels",
+    "batch_modify_labels",
+    "untrash_email",
     # Calendar writes
     "create_event",
     "update_event",
@@ -211,21 +218,20 @@ _STANDARD_MCP = _READONLY_MCP | {
     # File writes
     "upload_file",
     "create_folder",
-    "delete_file",
     # Workspace mutation (config write)
     "set_active_workspace",
 }
 _DANGEROUS_MCP = _STANDARD_MCP | {
-    # Email send + irreversible
+    # Outbound mail
     "send_email",
-    "send_gmail_draft",
-    "forward_gmail",
-    "batch_forward_gmail",
-    "trash_gmail",
-    "untrash_gmail",
-    "batch_trash_gmail",
-    # Calendar destructive
+    "send_draft",
+    "forward_email",
+    "batch_forward_emails",
+    # Deletion
+    "trash_email",
+    "batch_trash_emails",
     "delete_event",
+    "delete_file",
 }
 
 MCP_TOOLS_BY_MODE: dict[AccessMode, set[str]] = {

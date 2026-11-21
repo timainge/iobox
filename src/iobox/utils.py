@@ -109,7 +109,7 @@ def create_markdown_filename(email_data: dict[str, Any], use_subject: bool = Tru
     return f"{date_prefix}-{slug}.md"
 
 
-def _parse_ymd(value: str) -> date:
+def parse_ymd(value: str) -> date:
     """Parse ``YYYY/MM/DD`` or ``YYYY-MM-DD``."""
     parts = value.replace("-", "/").split("/")
     if len(parts) != 3:
@@ -132,11 +132,11 @@ def parse_date_range(
     after: date | None = None
     before: date | None = None
     if start_date:
-        after = _parse_ymd(start_date)
+        after = parse_ymd(start_date)
     elif days is not None:
         after = date.today() - timedelta(days=days)
     if end_date:
-        before = _parse_ymd(end_date) + timedelta(days=1)
+        before = parse_ymd(end_date) + timedelta(days=1)
     return after, before
 
 

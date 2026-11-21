@@ -38,12 +38,7 @@ class TestInteractiveAuthPolicy:
         pytest.importorskip("mcp")
         import iobox.mcp_server as srv
 
-        with (
-            patch.object(srv.mcp, "run"),
-            patch.object(srv, "register_tools"),
-            patch.object(srv, "set_active_mode"),
-            patch("iobox.accounts.set_active_account"),
-        ):
+        with patch.object(srv.mcp, "run"), patch.object(srv, "register_tools"):
             srv.main()
         assert not interactive_auth_allowed()
 

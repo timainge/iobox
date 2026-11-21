@@ -32,6 +32,6 @@ def require_interactive_auth(account: str) -> None:
     """Raise :class:`InteractiveAuthRequired` if interactive auth is disabled."""
     if not _interactive_allowed:
         raise InteractiveAuthRequired(
-            f"Account {account!r} needs to sign in, which can't happen from this process. "
+            f"Account {account!r} is not signed in, or its saved sign-in no longer works. "
             "Run `iobox space login` in a terminal, then retry."
         )
