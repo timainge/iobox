@@ -105,6 +105,7 @@ class EmailQuery:
     max_results: int = 100
     include_spam_trash: bool = False
     raw_query: str | None = None   # native provider syntax; overrides the fields above
+    in_trash: bool = False         # only trashed messages (Gmail in:trash / Outlook Deleted Items)
 ```
 
 ### EventQuery and FileQuery

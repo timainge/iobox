@@ -85,11 +85,15 @@ Each file has YAML frontmatter and a Markdown body:
 date: Mon, 05 Jan 2026 09:00:00 +0000
 from: newsletter@example.com
 labels:
-  - INBOX
+- INBOX
 message_id: 18e4a2b3c1d5f6a7
+saved_date: '2026-01-06T08:15:02.114312'
 subject: Weekly Digest
+thread_id: 18e4a2b3c1d5f6a7
 to: you@gmail.com
 ---
+
+# Weekly Digest
 
 Here's what happened this week…
 ```

@@ -57,12 +57,11 @@ iobox space mode you-gmail readonly    # lock it down again
 
 Moving between `readonly` and `standard`/`dangerous` needs different scopes, so iobox asks you to run `iobox space login` afterwards. Sending mail also needs `--mode dangerous` (or `IOBOX_MODE=dangerous`) on the command or MCP server — see [access modes](concepts.md#access-modes).
 
-!!! warning "Scopes are fixed per token"
-    Google issues a token for a fixed set of scopes, and an existing token is reused as-is. To add a scope later, delete the token and the session, then add it again with the full set of flags:
+!!! note "Adding a service later"
+    An account's services are fixed when it is added. To add one (say `--drive`), remove the account and add it again with the full set of flags. iobox notices the saved token doesn't cover the new scopes and asks for consent again:
 
     ```bash
-    iobox space logout 1
-    iobox space remove 1
+    iobox space remove 1 --yes
     iobox space add google you@gmail.com --email --calendar --drive --read
     ```
 

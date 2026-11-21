@@ -20,7 +20,7 @@ iobox puts a single layer over all of it:
 - **Fan-out queries.** One search runs in parallel against every relevant account and service. Results are merged and sorted. If one provider fails (expired token, network blip), the others still return.
 - **A common data model.** An email from Outlook and an email from Gmail come back with the same fields. Events and files likewise. Your code and your prompts don't care where the data came from.
 - **Markdown out.** Any email, thread, event, or file can be saved as Markdown with YAML frontmatter — easy to read, grep, version, or feed to an LLM.
-- **Safe by default.** Every account is either read-only or read-write, and every command and tool is gated by an [access mode](concepts.md#access-modes), so an AI assistant can read your inbox without being able to send mail or delete files.
+- **Safe by default.** Every account has an [access mode](concepts.md#access-modes) (`readonly`, `standard` or `dangerous`), and so does every CLI run and MCP server, so an AI assistant can read your inbox without being able to send mail or delete files.
 
 ## Who it's for
 

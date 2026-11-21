@@ -109,7 +109,7 @@ iobox events create --title TITLE --start DATETIME --end DATETIME [OPTIONS]
 | `--all-day` | | FLAG | | All-day event |
 | `--provider` | | TEXT | | Calendar slot to create it in |
 
-Google Calendar treats a datetime without a UTC offset as UTC, so include the offset.
+A datetime without a UTC offset is taken as local time (your machine's timezone for Google Calendar, the mailbox timezone for Outlook). Include an offset to be explicit.
 
 ```bash
 iobox events create \
