@@ -7,7 +7,6 @@ import pytest
 from iobox.modes import (
     CLI_COMMANDS_BY_MODE,
     MCP_TOOLS_BY_MODE,
-    SCOPES_BY_MODE,
     AccessMode,
     get_mode_from_env,
     mode_allows,
@@ -26,21 +25,6 @@ class TestAccessModeEnum:
         assert AccessMode("readonly") is AccessMode.readonly
         assert AccessMode("standard") is AccessMode.standard
         assert AccessMode("dangerous") is AccessMode.dangerous
-
-
-class TestScopesByMode:
-    def test_readonly_has_readonly_scope(self):
-        scopes = SCOPES_BY_MODE[AccessMode.readonly]
-        assert "https://www.googleapis.com/auth/gmail.readonly" in scopes
-        assert "https://www.googleapis.com/auth/gmail.modify" not in scopes
-
-    def test_standard_has_modify_and_compose(self):
-        scopes = SCOPES_BY_MODE[AccessMode.standard]
-        assert "https://www.googleapis.com/auth/gmail.modify" in scopes
-        assert "https://www.googleapis.com/auth/gmail.compose" in scopes
-
-    def test_dangerous_same_scopes_as_standard(self):
-        assert SCOPES_BY_MODE[AccessMode.dangerous] == SCOPES_BY_MODE[AccessMode.standard]
 
 
 class TestCliCommandsByMode:

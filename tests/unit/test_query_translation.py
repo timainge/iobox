@@ -26,7 +26,7 @@ from tests.fixtures.mock_outlook_responses import make_outlook_provider
 
 @pytest.fixture
 def gmail():
-    p = GmailProvider()
+    p = GmailProvider(auth=MagicMock())
     p._service = MagicMock(name="gmail_service")
     return p
 

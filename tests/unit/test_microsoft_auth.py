@@ -241,7 +241,7 @@ class TestMicrosoftAuthConstruction:
 
     def test_raises_without_client_id(self, tmp_path: Path) -> None:
         with patch.dict(os.environ, {"OUTLOOK_CLIENT_ID": ""}):
-            a = auth_mod.MicrosoftAuth(credentials_dir=str(tmp_path), client_id="")
+            a = auth_mod.MicrosoftAuth("a@corp.com", credentials_dir=str(tmp_path), client_id="")
             with pytest.raises(ValueError, match="OUTLOOK_CLIENT_ID"):
                 a.get_account()
 

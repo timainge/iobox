@@ -215,15 +215,8 @@ class _ParamsQuery:
 class OutlookProvider(EmailProvider):
     """EmailProvider backed by Microsoft 365 via python-o365 / Graph API."""
 
-    def __init__(
-        self,
-        auth: Any | None = None,
-        *,
-        mode: str | None = None,
-    ) -> None:
-        self._microsoft_auth: Any | None = auth  # MicrosoftAuth (optional)
-        # Access mode for the legacy (no ``auth``) path — selects the token tier.
-        self._mode = mode or "standard"
+    def __init__(self, auth: Any) -> None:
+        self._microsoft_auth: Any = auth  # MicrosoftAuth
         self._account: Any | None = None  # O365.Account instance
         self._mailbox: Any | None = None  # O365.mailbox.MailBox instance
         # Folder ids of Deleted Items / Junk Email (resolved lazily, cached).
@@ -510,13 +503,7 @@ class OutlookProvider(EmailProvider):
 
     def authenticate(self) -> None:
         """Authenticate with Microsoft 365 and enable immutable IDs."""
-        if self._microsoft_auth is not None:
-            self._account = self._microsoft_auth.get_account()
-        else:
-            from iobox.accounts import get_active_account
-            from iobox.providers.o365.auth import get_outlook_account
-
-            self._account = get_outlook_account(account=get_active_account(), mode=self._mode)
+        self._account = self._microsoft_auth.get_account()
         ensure_immutable_ids(self._account)
         self._mailbox = self._account.mailbox()
 

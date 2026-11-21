@@ -71,17 +71,6 @@ class TestAuthenticate:
         for call in tenant.graph.calls:
             assert IMMUTABLE_ID_PREFER in call.headers.get("Prefer", ""), call.path
 
-    def test_legacy_path_uses_active_account_and_mode(self) -> None:
-        account = make_real_account()
-        with (
-            patch(
-                "iobox.providers.o365.auth.get_outlook_account", return_value=account
-            ) as get_acct,
-            patch("iobox.accounts.get_active_account", return_value="corp@x.com"),
-        ):
-            OutlookProvider(mode="readonly").authenticate()
-        get_acct.assert_called_once_with(account="corp@x.com", mode="readonly")
-
     def test_get_profile(self, provider) -> None:
         profile = provider.get_profile()
         assert profile["provider"] == "outlook"

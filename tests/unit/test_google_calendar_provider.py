@@ -94,18 +94,6 @@ class TestGoogleCalendarProviderInit:
         p = GoogleCalendarProvider(auth=mock_auth)
         assert p._auth is mock_auth
 
-    def test_creates_auth_from_account_params(self, tmp_path: object) -> None:
-
-        from iobox.providers.google.auth import GoogleAuth
-
-        p = GoogleCalendarProvider(
-            account="test@gmail.com",
-            credentials_dir=str(tmp_path),  # type: ignore[arg-type]
-            mode="readonly",
-        )
-        assert isinstance(p._auth, GoogleAuth)
-        assert p._auth.account == "test@gmail.com"
-
     def test_provider_id(self, provider: GoogleCalendarProvider) -> None:
         assert provider.PROVIDER_ID == "google_calendar"
 

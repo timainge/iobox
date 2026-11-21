@@ -1770,20 +1770,18 @@ class TestNoInteractiveAuth:
         assert "iobox space login" in result["slots"][missing.slug]["error"]
         slots[missing.slug].provider.get_profile.assert_not_called()
 
-    def test_sync_uses_selected_provider_not_legacy_service(self, mcp_root):
+    def test_sync_records_state_for_the_query(self, mcp_root):
         provider = _make_provider()
         provider.search_emails.return_value = [{"message_id": "m1"}]
         provider.batch_get_emails.return_value = [{"message_id": "m1", "from_": "x"}]
         with (
             patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)),
             patch(f"{BATCH}.check_for_duplicates", return_value=[]),
-            patch(f"{EMAIL}.convert_email_to_markdown", return_value="# E"),
-            patch(f"{EMAIL}.save_email_to_markdown", return_value="e.md"),
-            patch("iobox.providers.google.auth.get_gmail_service") as legacy,
+            patch(f"{BATCH}.convert_email_to_markdown", return_value="# E"),
+            patch(f"{BATCH}.save_email_to_markdown", return_value="e.md"),
         ):
             result = save_emails_by_query("in:inbox", output_dir="sync", sync=True)
         assert result["saved_count"] == 1
-        legacy.assert_not_called()
 
         from iobox.processing.file_manager import SyncState
 

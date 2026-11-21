@@ -86,22 +86,14 @@ class OutlookCalendarProvider(CalendarProvider):
 
     PROVIDER_ID: str = "outlook_calendar"
 
-    def __init__(
-        self,
-        account_email: str = "default",
-        credentials_dir: str | None = None,
-        mode: str = "readonly",
-        auth: Any | None = None,
-    ) -> None:
+    def __init__(self, auth: Any, mode: str = "readonly") -> None:
         if not HAS_O365:
             raise ImportError(
                 "O365 package required for Outlook support. "
                 "Install with: pip install 'iobox[outlook]'"
             )
-        self.account_email = account_email
-        self.credentials_dir = credentials_dir
         self.mode = mode
-        self._microsoft_auth: Any | None = auth
+        self._microsoft_auth: Any = auth  # MicrosoftAuth
         self._account: Any = None
 
     # ── Auth ──────────────────────────────────────────────────────────────────
@@ -113,22 +105,13 @@ class OutlookCalendarProvider(CalendarProvider):
     def get_profile(self) -> dict[str, Any]:
         """Return account info: email and display name (no network call)."""
         account = self._get_account()
-        username = getattr(account, "username", None) or self.account_email
+        username = getattr(account, "username", None) or self._microsoft_auth.account
         return {"email": username, "display_name": username}
 
     def _get_account(self) -> Any:
         if self._account is None:
             from iobox.providers.o365.auth import ensure_immutable_ids
 
-            if self._microsoft_auth is None:
-                from iobox.providers.o365.auth import MicrosoftAuth, get_microsoft_scopes
-
-                self._microsoft_auth = MicrosoftAuth(
-                    account=self.account_email,
-                    scopes=get_microsoft_scopes(["calendar"], self.mode),
-                    credentials_dir=self.credentials_dir,
-                    mode=self.mode,
-                )
             self._account = self._microsoft_auth.get_account()
             ensure_immutable_ids(self._account)
         return self._account

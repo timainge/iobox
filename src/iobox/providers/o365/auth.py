@@ -5,10 +5,6 @@ Microsoft 365 authentication for iobox — OAuth credential manager and helpers.
 is ``"readonly"`` or ``"standard"``. It is shared across the Outlook, Calendar
 and OneDrive providers for the same account.
 
-The lower-level functions (``get_outlook_account``, ``check_outlook_auth_status``)
-wrap the legacy single-provider behaviour used by the CLI (``--provider
-outlook``) and delegate to ``MicrosoftAuth``.
-
 Usage::
 
     from iobox.providers.o365.auth import MicrosoftAuth
@@ -46,12 +42,14 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from dotenv import load_dotenv
-
 from iobox.auth_policy import require_interactive_auth
-from iobox.providers.token_store import FilesystemTokenStore, TokenStore
-
-load_dotenv()
+from iobox.modes import tier_for_mode
+from iobox.providers.token_store import (
+    FilesystemTokenStore,
+    TokenStore,
+    ensure_private_dir,
+    write_private_file,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -70,13 +68,6 @@ except ImportError:
 # Constants
 # ---------------------------------------------------------------------------
 
-OUTLOOK_CLIENT_ID: str = os.getenv("OUTLOOK_CLIENT_ID", "")
-OUTLOOK_CLIENT_SECRET: str = os.getenv("OUTLOOK_CLIENT_SECRET", "")
-OUTLOOK_TENANT_ID: str = os.getenv("OUTLOOK_TENANT_ID", "common")
-CREDENTIALS_DIR: str = os.getenv("CREDENTIALS_DIR", os.getcwd())
-
-OUTLOOK_TOKEN_DIR: str = os.path.join(CREDENTIALS_DIR, "tokens", "outlook")
-
 TIERS: tuple[str, ...] = ("readonly", "standard")
 
 _TOKEN_FILENAME_TEMPLATE = "microsoft_token_{tier}.txt"
@@ -85,9 +76,6 @@ _LEGACY_TOKEN_FILENAME = "microsoft_token.txt"
 # Pre-MicrosoftAuth get_outlook_account() token (Mail.ReadWrite + Mail.Send).
 _LEGACY_O365_TOKEN_FILENAME = "o365_token.txt"
 _LEGACY_TOKEN_RELPATH = os.path.join("tokens", "outlook", _LEGACY_O365_TOKEN_FILENAME)
-
-# Delegated Graph permissions for the legacy single-provider Outlook path.
-OUTLOOK_SCOPES: list[str] = ["Mail.ReadWrite", "Mail.Send"]
 
 # Graph scope prefix added by MSGraphProtocol.get_scopes_for().
 _GRAPH_SCOPE_PREFIX = "https://graph.microsoft.com/"
@@ -98,7 +86,6 @@ _RESERVED_SCOPES = {"offline_access", "openid", "profile", "email"}
 IMMUTABLE_ID_PREFER = 'IdType="ImmutableId"'
 
 _TOKEN_FILE_MODE = 0o600
-_TOKEN_DIR_MODE = 0o700
 
 
 # ---------------------------------------------------------------------------
@@ -173,11 +160,6 @@ def get_microsoft_scopes(services: list[str], mode: str) -> list[str]:
     return result
 
 
-def tier_for_mode(mode: str | None) -> str:
-    """Map an access mode to a token tier (dangerous reuses standard)."""
-    return "readonly" if mode == "readonly" else "standard"
-
-
 def tier_for_scopes(scopes: Iterable[str]) -> str:
     """Infer the token tier from a scope list: any write scope → ``standard``."""
     for scope in scopes:
@@ -219,33 +201,11 @@ def scopes_cover(granted: Iterable[str], requested: Iterable[str]) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _secure_dir(path: Path) -> None:
-    """Create *path* (and parents) and restrict the leaf to the owner (0700)."""
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path, _TOKEN_DIR_MODE)
-    except OSError as exc:  # pragma: no cover - e.g. not the owner
-        logger.debug("Could not chmod token dir %s: %s", path, exc)
-
-
 def _secure_file(path: Path) -> None:
     try:
         os.chmod(path, _TOKEN_FILE_MODE)
     except OSError as exc:  # pragma: no cover
         logger.debug("Could not chmod token file %s: %s", path, exc)
-
-
-def _write_private(path: Path, data: str | bytes) -> None:
-    """Write *data* to *path* so the file is never readable by group/other."""
-    _secure_dir(path.parent)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _TOKEN_FILE_MODE)
-    try:
-        # O_CREAT's mode is ignored for a pre-existing file — tighten it too.
-        os.fchmod(fd, _TOKEN_FILE_MODE)
-        payload = data.encode("utf-8") if isinstance(data, str) else data
-        os.write(fd, payload)
-    finally:
-        os.close(fd)
 
 
 class SecureFileSystemTokenBackend(FileSystemTokenBackend):  # type: ignore[misc]
@@ -261,7 +221,7 @@ class SecureFileSystemTokenBackend(FileSystemTokenBackend):  # type: ignore[misc
         if force is False and self._has_state_changed is False:
             return True
         try:
-            _write_private(Path(self.token_path), self.serialize())
+            write_private_file(Path(self.token_path), self.serialize())
         except OSError as exc:
             logger.error("Token could not be saved: %s", exc)
             return False
@@ -358,8 +318,7 @@ class MicrosoftAuth:
     Auth is lazy: the OAuth flow runs on the first call to ``get_account()``.
 
     Args:
-        account: Account identifier used for token namespacing (e.g. an email
-            address or ``"default"``).
+        account: Account identifier used for token namespacing (an email address).
         scopes: Microsoft Graph scopes to request (e.g. ``["basic", "Mail.Read"]``).
         credentials_dir: Base directory for credential files.  Defaults to
             the iobox home (``~/.iobox`` or ``$IOBOX_HOME``).
@@ -379,7 +338,7 @@ class MicrosoftAuth:
 
     def __init__(
         self,
-        account: str = "default",
+        account: str,
         scopes: list[str] | None = None,
         credentials_dir: str | None = None,
         client_id: str | None = None,
@@ -428,9 +387,8 @@ class MicrosoftAuth:
     @property
     def token_dir(self) -> Path:
         """Account-namespaced token directory (created 0700 on demand)."""
-        d = self._credentials_dir / "tokens" / self.account
-        _secure_dir(d)
-        return d
+        ensure_private_dir(self._credentials_dir / "tokens")
+        return ensure_private_dir(self._credentials_dir / "tokens" / self.account)
 
     @property
     def token_file(self) -> Path:
@@ -599,7 +557,7 @@ class MicrosoftAuth:
         ]
         for legacy in candidates:
             if legacy.exists():
-                _write_private(new_path, legacy.read_bytes())
+                write_private_file(new_path, legacy.read_text(encoding="utf-8"))
                 _secure_file(legacy)
                 logger.info("Migrated Microsoft token: %s → %s", legacy, new_path)
                 return
@@ -637,162 +595,15 @@ def _device_code_flow(o365_account: Any, scopes: list[str]) -> bool:
     return True
 
 
-# ---------------------------------------------------------------------------
-# Config helper — called lazily so patches applied after import work
-# ---------------------------------------------------------------------------
-
-
-def _get_config(account: str = "default") -> dict[str, str]:
-    """Return a dict of resolved configuration values.
-
-    Reads environment variables at call time so that tests can patch
-    ``os.getenv`` (or this function) without needing to reload the module.
-
-    Args:
-        account: Account identifier used to derive the token directory.
-            Defaults to ``"default"``.
-    """
-    credentials_dir = os.getenv("CREDENTIALS_DIR", os.getcwd())
-    return {
-        "client_id": os.getenv("OUTLOOK_CLIENT_ID", ""),
-        "client_secret": os.getenv("OUTLOOK_CLIENT_SECRET", ""),
-        "tenant_id": os.getenv("OUTLOOK_TENANT_ID", "common"),
-        "credentials_dir": credentials_dir,
-        # Account-namespaced token dir (replaces hardcoded "tokens/outlook").
-        "token_dir": os.path.join(credentials_dir, "tokens", account),
-    }
-
-
-# ---------------------------------------------------------------------------
-# Public API — legacy helpers
-# ---------------------------------------------------------------------------
-
-
-def get_outlook_account(
-    *,
-    account: str = "default",
-    device_code: bool = False,
-    mode: str = "standard",
-) -> Any:
-    """Return an authenticated python-o365 ``Account`` for the Outlook provider.
-
-    Thin wrapper over :class:`MicrosoftAuth` using ``$CREDENTIALS_DIR``
-    (default: cwd) and email-only scopes for *mode*. The token lives at
-    ``$CREDENTIALS_DIR/tokens/{account}/microsoft_token_{tier}.txt``; legacy
-    ``o365_token.txt`` files are migrated to the standard tier.
-
-    Args:
-        account: Account identifier for token namespacing.
-        device_code: Use the device-code flow (headless / SSH environments).
-        mode: Access mode — ``"readonly"`` requests only ``Mail.Read``.
-
-    Raises:
-        ValueError: If ``OUTLOOK_CLIENT_ID`` is not set.
-        RuntimeError: If the authentication flow fails.
-        ImportError: If the ``O365`` package is not installed.
-    """
-    if not HAS_O365:
-        raise ImportError(
-            "The 'O365' package is required for Outlook support. "
-            "Install it with: pip install 'iobox[outlook]'  "
-            "or: pip install O365>=2.1.8"
-        )
-
-    cfg = _get_config(account=account)
-    if not cfg["client_id"]:
-        raise ValueError(
-            "OUTLOOK_CLIENT_ID environment variable is required. "
-            "Register an app at https://entra.microsoft.com and set the "
-            "Application (client) ID in your .env file."
-        )
-
-    auth = MicrosoftAuth(
-        account=account,
-        scopes=get_microsoft_scopes(["email"], mode),
-        credentials_dir=cfg["credentials_dir"],
-        client_id=cfg["client_id"],
-        tenant_id=cfg["tenant_id"],
-        client_secret=cfg["client_secret"],
-        mode=mode,
-        device_code=device_code,
-    )
-    return auth.get_account()
-
-
-def check_outlook_auth_status(account: str = "default", mode: str = "standard") -> dict[str, Any]:
-    """Return Outlook authentication status without triggering an auth flow.
-
-    Inspects the tier's token file (or a legacy token that would be migrated)
-    and, if present, instantiates ``Account`` to check whether the cached
-    token is valid.  Never opens a browser, prompts, or makes a network call.
-
-    Returns:
-        A dict with ``authenticated``, ``client_id_configured``, ``tenant_id``,
-        ``token_file_exists``, ``token_path`` and, on failure, ``error``.
-    """
-    cfg = _get_config(account=account)
-    tier = tier_for_mode(mode)
-    token_dir = Path(cfg["token_dir"])
-    token_path = token_dir / _TOKEN_FILENAME_TEMPLATE.format(tier=tier)
-
-    existing: Path | None = token_path if token_path.exists() else None
-    if existing is None and tier == "standard":
-        for legacy in (
-            token_dir / _LEGACY_TOKEN_FILENAME,
-            token_dir / _LEGACY_O365_TOKEN_FILENAME,
-            Path(cfg["credentials_dir"]) / _LEGACY_TOKEN_RELPATH,
-        ):
-            if legacy.exists():
-                existing = legacy
-                break
-
-    status: dict[str, Any] = {
-        "authenticated": False,
-        "client_id_configured": bool(cfg["client_id"]),
-        "tenant_id": cfg["tenant_id"],
-        "token_file_exists": existing is not None,
-        "token_path": str(token_path),
-    }
-
-    if not status["client_id_configured"] or existing is None:
-        return status
-
-    if not HAS_O365:
-        status["error"] = (
-            "O365 package not installed. Install it with: pip install 'iobox[outlook]'"
-        )
-        return status
-
-    try:
-        backend = SecureFileSystemTokenBackend(
-            token_path=str(existing.parent), token_filename=existing.name
-        )
-        o365_account = Account(
-            (cfg["client_id"],),
-            auth_flow_type="public",
-            tenant_id=cfg["tenant_id"],
-            token_backend=backend,
-        )
-        status["authenticated"] = bool(o365_account.is_authenticated)
-    except Exception as exc:
-        status["error"] = str(exc)
-
-    return status
-
-
 __all__ = [
     "HAS_O365",
     "IMMUTABLE_ID_PREFER",
     "MicrosoftAuth",
-    "OUTLOOK_SCOPES",
     "SecureFileSystemTokenBackend",
     "TIERS",
     "TokenStoreTokenBackend",
-    "check_outlook_auth_status",
     "ensure_immutable_ids",
     "get_microsoft_scopes",
-    "get_outlook_account",
     "scopes_cover",
-    "tier_for_mode",
     "tier_for_scopes",
 ]

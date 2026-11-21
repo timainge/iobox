@@ -11,7 +11,7 @@ Write operations are covered in ``test_file_write_ops.py``.
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -51,18 +51,7 @@ class TestInit:
             patch("iobox.providers.o365.files.HAS_O365", False),
             pytest.raises(ImportError, match="O365"),
         ):
-            OneDriveProvider()
-
-    def test_legacy_path_requests_drive_scopes_for_mode(self, tmp_path) -> None:
-        pytest.importorskip("O365")
-        p = OneDriveProvider(
-            account_email="a@b.com", credentials_dir=str(tmp_path), mode="standard"
-        )
-        with patch("iobox.providers.o365.auth.MicrosoftAuth") as auth_cls:
-            p.authenticate()
-        kwargs = auth_cls.call_args.kwargs
-        assert kwargs["scopes"] == ["basic", "Files.ReadWrite.All"]
-        assert kwargs["mode"] == "standard"
+            OneDriveProvider(auth=MagicMock())
 
     def test_get_profile(self, provider) -> None:
         assert provider.get_profile() == {"name": "OneDrive", "drive_type": "business"}

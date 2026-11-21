@@ -589,10 +589,10 @@ class TestDownloadEmailAttachments:
 
     def test_no_attachments_returns_zero(self):
         """Returns zero counts when email has no attachments."""
-        mock_service = MagicMock()
+        mock_dl = MagicMock(return_value=b"data")
         email_data = self._make_email_data([])
 
-        result = download_email_attachments(mock_service, email_data, "/tmp/out")
+        result = download_email_attachments(email_data, "/tmp/out", mock_dl)
 
         assert result["downloaded_count"] == 0
         assert result["skipped_count"] == 0
@@ -600,30 +600,27 @@ class TestDownloadEmailAttachments:
 
     def test_download_success(self, tmp_path):
         """Successfully downloaded attachment is counted."""
-        mock_service = MagicMock()
+        mock_dl = MagicMock(return_value=b"data")
         email_data = self._make_email_data(
             [{"id": "att-1", "filename": "report.pdf", "mime_type": "application/pdf", "size": 100}]
         )
 
         with (
             patch(
-                "iobox.providers.google._retrieval.download_attachment", return_value=b"pdf-content"
-            ) as mock_dl,
-            patch(
                 "iobox.processing.file_manager.save_attachment",
                 return_value=str(tmp_path / "report.pdf"),
             ),
         ):
-            result = download_email_attachments(mock_service, email_data, str(tmp_path))
+            result = download_email_attachments(email_data, str(tmp_path), mock_dl)
 
         assert result["downloaded_count"] == 1
         assert result["skipped_count"] == 0
         assert result["errors"] == []
-        mock_dl.assert_called_once_with(mock_service, "msg-test", "att-1")
+        mock_dl.assert_called_once_with("msg-test", "att-1")
 
     def test_filter_by_extension(self, tmp_path):
         """Attachments not matching the filter are skipped."""
-        mock_service = MagicMock()
+        mock_dl = MagicMock(return_value=b"data")
         email_data = self._make_email_data(
             [
                 {
@@ -638,21 +635,18 @@ class TestDownloadEmailAttachments:
 
         with (
             patch(
-                "iobox.providers.google._retrieval.download_attachment", return_value=b"data"
-            ) as mock_dl,
-            patch(
                 "iobox.processing.file_manager.save_attachment",
                 return_value=str(tmp_path / "report.pdf"),
             ),
         ):
             result = download_email_attachments(
-                mock_service, email_data, str(tmp_path), attachment_filters=["pdf"]
+                email_data, str(tmp_path), mock_dl, attachment_filters=["pdf"]
             )
 
         assert result["downloaded_count"] == 1
         assert result["skipped_count"] == 1
         # Only pdf was downloaded
-        mock_dl.assert_called_once_with(mock_service, "msg-test", "att-1")
+        mock_dl.assert_called_once_with("msg-test", "att-1")
 
     def test_filter_excludes_extensionless_attachments(self, tmp_path):
         """DATA-15: an extensionless attachment never matches a type filter."""
@@ -698,7 +692,7 @@ class TestDownloadEmailAttachments:
 
     def test_inline_attachments_skipped_by_default(self, tmp_path):
         """Inline parts (signature logos) are skipped unless include_inline=True."""
-        mock_service = MagicMock()
+        mock_dl = MagicMock(return_value=b"data")
         email_data = self._make_email_data(
             [
                 {
@@ -720,24 +714,21 @@ class TestDownloadEmailAttachments:
 
         with (
             patch(
-                "iobox.providers.google._retrieval.download_attachment", return_value=b"data"
-            ) as mock_dl,
-            patch(
                 "iobox.processing.file_manager.save_attachment",
                 return_value=str(tmp_path / "report.pdf"),
             ),
         ):
-            result = download_email_attachments(mock_service, email_data, str(tmp_path))
+            result = download_email_attachments(email_data, str(tmp_path), mock_dl)
 
         assert result["downloaded_count"] == 1
         assert result["skipped_count"] == 1
         assert result["saved"][0]["filename"] == "report.pdf"
         assert result["saved"][0]["inline"] is False
-        mock_dl.assert_called_once_with(mock_service, "msg-test", "att-1")
+        mock_dl.assert_called_once_with("msg-test", "att-1")
 
     def test_inline_attachments_included_when_opted_in(self, tmp_path):
         """include_inline=True downloads inline parts too."""
-        mock_service = MagicMock()
+        mock_dl = MagicMock(return_value=b"data")
         email_data = self._make_email_data(
             [
                 {
@@ -758,7 +749,7 @@ class TestDownloadEmailAttachments:
             ),
         ):
             result = download_email_attachments(
-                mock_service, email_data, str(tmp_path), include_inline=True
+                email_data, str(tmp_path), mock_dl, include_inline=True
             )
 
         assert result["downloaded_count"] == 1
@@ -766,16 +757,12 @@ class TestDownloadEmailAttachments:
 
     def test_download_error_recorded(self, tmp_path):
         """Errors during download are collected in the errors list."""
-        mock_service = MagicMock()
+        mock_dl = MagicMock(side_effect=Exception("network error"))
         email_data = self._make_email_data(
             [{"id": "att-1", "filename": "file.pdf", "mime_type": "application/pdf", "size": 100}]
         )
 
-        with patch(
-            "iobox.providers.google._retrieval.download_attachment",
-            side_effect=Exception("network error"),
-        ):
-            result = download_email_attachments(mock_service, email_data, str(tmp_path))
+        result = download_email_attachments(email_data, str(tmp_path), mock_dl)
 
         assert result["downloaded_count"] == 0
         assert len(result["errors"]) == 1

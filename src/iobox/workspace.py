@@ -559,8 +559,8 @@ class Workspace:
         calendar_slots: list[ProviderSlot] = []
         file_slots: list[ProviderSlot] = []
 
-        # Cache (service, account, mode) → GoogleAuth to share one token
-        google_auth_cache: dict[str, GoogleAuth] = {}
+        # One auth object per (service, account, mode), shared by its slots.
+        auth_cache: dict[str, Any] = {}
 
         for entry in config.services:
             cache_key = f"{entry.service}:{entry.account}:{entry.mode}"
@@ -568,7 +568,7 @@ class Workspace:
             if entry.service == "google":
                 scopes = get_google_scopes(entry.scopes, entry.mode)
                 tier = tier_for_mode(entry.mode)
-                auth = google_auth_cache.get(cache_key)
+                auth = auth_cache.get(cache_key)
                 if auth is None:
                     auth = GoogleAuth(
                         account=entry.account,
@@ -576,7 +576,7 @@ class Workspace:
                         credentials_dir=creds_dir,
                         tier=tier,
                     )
-                    google_auth_cache[cache_key] = auth
+                    auth_cache[cache_key] = auth
 
                 if "email" in entry.scopes:
                     from iobox.providers.google.email import GmailProvider
@@ -618,7 +618,7 @@ class Workspace:
                 from iobox.providers.o365.auth import MicrosoftAuth, get_microsoft_scopes
 
                 ms_cache_key = f"outlook:{entry.account}:{entry.mode}"
-                ms_auth: Any = google_auth_cache.get(ms_cache_key)  # reuse same dict
+                ms_auth: Any = auth_cache.get(ms_cache_key)  # reuse same dict
                 if ms_auth is None:
                     ms_scopes = get_microsoft_scopes(entry.scopes, entry.mode)
                     ms_auth = MicrosoftAuth(
@@ -627,7 +627,7 @@ class Workspace:
                         credentials_dir=creds_dir,
                         mode=entry.mode,
                     )
-                    google_auth_cache[ms_cache_key] = ms_auth
+                    auth_cache[ms_cache_key] = ms_auth
 
                 if "email" in entry.scopes:
                     from iobox.providers.o365.email import OutlookProvider
@@ -642,12 +642,7 @@ class Workspace:
                 if "calendar" in entry.scopes:
                     from iobox.providers.o365.calendar import OutlookCalendarProvider
 
-                    o_cal: Any = OutlookCalendarProvider(
-                        account_email=entry.account,
-                        credentials_dir=creds_dir,
-                        mode=entry.mode,
-                        auth=ms_auth,
-                    )
+                    o_cal: Any = OutlookCalendarProvider(auth=ms_auth, mode=entry.mode)
                     calendar_slots.append(
                         ProviderSlot(
                             name=f"{entry.slug}-cal",
@@ -660,12 +655,7 @@ class Workspace:
                 if "drive" in entry.scopes:
                     from iobox.providers.o365.files import OneDriveProvider
 
-                    o_drv: Any = OneDriveProvider(
-                        account_email=entry.account,
-                        credentials_dir=creds_dir,
-                        mode=entry.mode,
-                        auth=ms_auth,
-                    )
+                    o_drv: Any = OneDriveProvider(auth=ms_auth, mode=entry.mode)
                     file_slots.append(
                         ProviderSlot(
                             name=f"{entry.slug}-drive",

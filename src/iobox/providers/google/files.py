@@ -55,26 +55,8 @@ class GoogleDriveProvider(FileProvider):
 
     PROVIDER_ID: str = "google_drive"
 
-    def __init__(
-        self,
-        auth: GoogleAuth | None = None,
-        account: str = "default",
-        credentials_dir: str | None = None,
-        mode: str = "readonly",
-    ) -> None:
-        if auth is not None:
-            self._auth = auth
-        else:
-            from iobox.modes import _tier_for_mode, get_google_scopes
-
-            scopes = get_google_scopes(["drive"], mode)
-            tier = _tier_for_mode(mode)
-            self._auth = GoogleAuth(
-                account=account,
-                scopes=scopes,
-                credentials_dir=credentials_dir,
-                tier=tier,
-            )
+    def __init__(self, auth: GoogleAuth, mode: str = "readonly") -> None:
+        self._auth = auth
         self._service: Any = None
         self.mode = mode
 

@@ -2,7 +2,7 @@
 GmailProvider — wraps existing Gmail modules behind the EmailProvider ABC.
 
 All Gmail API interactions are delegated to:
-  - iobox.providers.google.auth      (authentication & profile)
+  - iobox.providers.google.auth      (authentication, via an injected ``GoogleAuth``)
   - iobox.providers.google._search   (search, batch metadata, sync history)
   - iobox.providers.google._retrieval (full content, batch fetch, labels, trash)
   - iobox.providers.google._sender   (compose, send, forward, drafts)
@@ -17,7 +17,6 @@ from typing import Any
 
 from iobox.providers.base import AttachmentInfo, EmailData, EmailProvider, EmailQuery
 from iobox.providers.google import _retrieval, _search, _sender
-from iobox.providers.google import auth as _auth
 from iobox.providers.google.auth import GoogleAuth
 
 logger = logging.getLogger(__name__)
@@ -39,15 +38,12 @@ class GmailProvider(EmailProvider):
     """EmailProvider implementation backed by the existing Gmail modules.
 
     Args:
-        auth: Optional pre-built ``GoogleAuth``. Pass one constructed with
-            a custom ``token_store`` to route Gmail's OAuth tokens through
-            an embedder-supplied backend (e.g. nexus-api's
-            ``PostgresTokenStore`` for per-user storage). When omitted,
-            falls back to the legacy module-level ``get_gmail_service()``
-            which uses on-disk tokens — unchanged CLI behavior.
+        auth: The account's ``GoogleAuth``. Construct it with a custom
+            ``token_store`` to route OAuth tokens through an embedder-supplied
+            backend (e.g. a Postgres-backed store for per-user storage).
     """
 
-    def __init__(self, auth: GoogleAuth | None = None) -> None:
+    def __init__(self, auth: GoogleAuth) -> None:
         self._auth = auth
         self._service: Any | None = None
 
@@ -59,10 +55,7 @@ class GmailProvider(EmailProvider):
     def _svc(self) -> Any:
         """Return the authenticated Gmail API service, lazily authenticating."""
         if self._service is None:
-            if self._auth is not None:
-                self._service = self._auth.get_service("gmail", "v1")
-            else:
-                self._service = _auth.get_gmail_service()
+            self._service = self._auth.get_service("gmail", "v1")
         return self._service
 
     def _build_gmail_query(self, query: EmailQuery) -> str:
@@ -178,14 +171,12 @@ class GmailProvider(EmailProvider):
 
     def authenticate(self) -> None:
         """Trigger the OAuth flow (or load cached credentials) immediately."""
-        if self._auth is not None:
-            self._service = self._auth.get_service("gmail", "v1")
-        else:
-            self._service = _auth.get_gmail_service()
+        self._service = self._auth.get_service("gmail", "v1")
 
     def get_profile(self) -> dict[str, Any]:
-        """Return Gmail profile info (emailAddress, messagesTotal, etc.)."""
-        return _auth.get_gmail_profile(self._svc)
+        """Return Gmail profile info (emailAddress, messagesTotal, historyId, …)."""
+        profile: dict[str, Any] = self._svc.users().getProfile(userId="me").execute()
+        return profile
 
     # ------------------------------------------------------------------
     # 2. Search & read
@@ -400,8 +391,7 @@ class GmailProvider(EmailProvider):
 
     def get_sync_state(self) -> str:
         """Return the current Gmail ``historyId`` as an opaque sync-state token."""
-        profile = _auth.get_gmail_profile(self._svc)
-        return str(profile.get("historyId", ""))
+        return str(self.get_profile().get("historyId", ""))
 
     def get_new_messages(self, sync_token: str) -> list[str] | None:
         """Return message IDs added since ``sync_token`` (a Gmail historyId).
@@ -423,6 +413,5 @@ class GmailProvider(EmailProvider):
         message_ids = _search.get_new_messages(self._svc, sync_token)
         if message_ids is None:
             return None
-        profile = _auth.get_gmail_profile(self._svc)
-        new_token = str(profile.get("historyId", ""))
+        new_token = str(self.get_profile().get("historyId", ""))
         return (message_ids, new_token)

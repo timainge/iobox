@@ -41,22 +41,14 @@ class OneDriveProvider(FileProvider):
 
     PROVIDER_ID: str = "onedrive"
 
-    def __init__(
-        self,
-        account_email: str = "default",
-        credentials_dir: str | None = None,
-        mode: str = "readonly",
-        auth: Any | None = None,
-    ) -> None:
+    def __init__(self, auth: Any, mode: str = "readonly") -> None:
         if not HAS_O365:
             raise ImportError(
                 "O365 package required for OneDrive support. "
                 "Install with: pip install 'iobox[outlook]'"
             )
-        self.account_email = account_email
-        self.credentials_dir = credentials_dir
         self.mode = mode
-        self._microsoft_auth: Any | None = auth
+        self._microsoft_auth: Any = auth  # MicrosoftAuth
         self._account: Any = None
 
     # ── Auth ──────────────────────────────────────────────────────────────────
@@ -77,15 +69,6 @@ class OneDriveProvider(FileProvider):
         if self._account is None:
             from iobox.providers.o365.auth import ensure_immutable_ids
 
-            if self._microsoft_auth is None:
-                from iobox.providers.o365.auth import MicrosoftAuth, get_microsoft_scopes
-
-                self._microsoft_auth = MicrosoftAuth(
-                    account=self.account_email,
-                    scopes=get_microsoft_scopes(["drive"], self.mode),
-                    credentials_dir=self.credentials_dir,
-                    mode=self.mode,
-                )
             self._account = self._microsoft_auth.get_account()
             ensure_immutable_ids(self._account)
         return self._account

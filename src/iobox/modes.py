@@ -1,11 +1,15 @@
 """
 Access mode definitions for iobox.
 
-Defines readonly, standard, and dangerous modes that control which Gmail API
-scopes are requested and which CLI commands / MCP tools are available.
+Defines the readonly, standard and dangerous modes. A mode is used twice:
 
-Also provides scope constants and aggregation helpers for Google Calendar and
-Drive, used by GoogleCalendarProvider and GoogleDriveProvider (tasks 005/006).
+* globally (``--mode`` / ``IOBOX_MODE``) to decide which CLI commands and MCP
+  tools exist, and
+* per account (``mode`` in the space config) to decide the OAuth scopes
+  requested and what may be done with that account.
+
+The tables below give each command/tool's lowest mode; an operation is
+allowed only when both the global mode and the account's mode reach it.
 """
 
 import os
@@ -17,20 +21,6 @@ class AccessMode(str, Enum):
     standard = "standard"
     dangerous = "dangerous"
 
-
-SCOPES_BY_MODE: dict[AccessMode, list[str]] = {
-    AccessMode.readonly: [
-        "https://www.googleapis.com/auth/gmail.readonly",
-    ],
-    AccessMode.standard: [
-        "https://www.googleapis.com/auth/gmail.modify",
-        "https://www.googleapis.com/auth/gmail.compose",
-    ],
-    AccessMode.dangerous: [
-        "https://www.googleapis.com/auth/gmail.modify",
-        "https://www.googleapis.com/auth/gmail.compose",
-    ],
-}
 
 # gmail.modify is a superset of gmail.readonly, so a token with modify
 # scope is acceptable when running in readonly mode.
@@ -100,8 +90,6 @@ def tier_for_mode(mode: str | None) -> str:
     """
     return "readonly" if mode == "readonly" else "standard"
 
-
-_tier_for_mode = tier_for_mode
 
 _MODE_RANK: dict[str, int] = {"readonly": 0, "standard": 1, "dangerous": 2}
 

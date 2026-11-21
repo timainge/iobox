@@ -20,7 +20,7 @@ from iobox.providers.google.email import GmailProvider
 @pytest.fixture
 def provider():
     """Return a GmailProvider with a pre-injected mock service."""
-    p = GmailProvider()
+    p = GmailProvider(auth=MagicMock())
     p._service = MagicMock(name="gmail_service")
     return p
 
@@ -30,15 +30,9 @@ def provider():
 # ------------------------------------------------------------------
 
 
-def test_default_uses_legacy_get_gmail_service():
-    """No auth= → falls back to module-level get_gmail_service()."""
-    p = GmailProvider()
-    fake_service = MagicMock(name="legacy_service")
-    with patch(
-        "iobox.providers.google.email._auth.get_gmail_service",
-        return_value=fake_service,
-    ):
-        assert p._svc is fake_service
+def test_auth_is_required():
+    with pytest.raises(TypeError):
+        GmailProvider()  # type: ignore[call-arg]
 
 
 def test_injected_auth_routes_through_get_service():
@@ -258,21 +252,15 @@ class TestToEmailData:
 # ------------------------------------------------------------------
 
 
-class TestAuthentication:
-    @patch("iobox.providers.google.auth.get_gmail_service")
-    def test_authenticate(self, mock_get_svc, provider):
-        sentinel = MagicMock()
-        mock_get_svc.return_value = sentinel
-        provider.authenticate()
-        mock_get_svc.assert_called_once()
-        assert provider._service is sentinel
+def _profile(provider, value):
+    provider._service.users.return_value.getProfile.return_value.execute.return_value = value
 
-    @patch("iobox.providers.google.auth.get_gmail_profile")
-    def test_get_profile(self, mock_profile, provider):
-        mock_profile.return_value = {"emailAddress": "me@gmail.com"}
-        result = provider.get_profile()
-        mock_profile.assert_called_once_with(provider._service)
-        assert result == {"emailAddress": "me@gmail.com"}
+
+class TestAuthentication:
+    def test_get_profile(self, provider):
+        _profile(provider, {"emailAddress": "me@gmail.com"})
+        assert provider.get_profile() == {"emailAddress": "me@gmail.com"}
+        provider._service.users.return_value.getProfile.assert_called_once_with(userId="me")
 
 
 # ------------------------------------------------------------------
@@ -547,18 +535,13 @@ class TestTagOperations:
 
 
 class TestSync:
-    @patch("iobox.providers.google.auth.get_gmail_profile")
-    def test_get_sync_state(self, mock_profile, provider):
-        mock_profile.return_value = {"historyId": "99999"}
-        result = provider.get_sync_state()
-        mock_profile.assert_called_once_with(provider._service)
-        assert result == "99999"
+    def test_get_sync_state(self, provider):
+        _profile(provider, {"historyId": "99999"})
+        assert provider.get_sync_state() == "99999"
 
-    @patch("iobox.providers.google.auth.get_gmail_profile")
-    def test_get_sync_state_missing_history_id(self, mock_profile, provider):
-        mock_profile.return_value = {}
-        result = provider.get_sync_state()
-        assert result == ""
+    def test_get_sync_state_missing_history_id(self, provider):
+        _profile(provider, {})
+        assert provider.get_sync_state() == ""
 
     @patch("iobox.providers.google._search.get_new_messages")
     def test_get_new_messages(self, mock_new, provider):
@@ -580,18 +563,11 @@ class TestSync:
 
 
 class TestLazyService:
-    @patch("iobox.providers.google.auth.get_gmail_service")
-    @patch("iobox.providers.google.auth.get_gmail_profile")
-    def test_svc_lazy_init(self, mock_profile, mock_get_svc):
-        """Accessing _svc auto-authenticates when _service is None."""
-        sentinel = MagicMock()
-        mock_get_svc.return_value = sentinel
-        mock_profile.return_value = {"emailAddress": "test@gmail.com"}
-
-        p = GmailProvider()
+    def test_svc_lazy_init(self):
+        """Accessing _svc authenticates through the injected auth when needed."""
+        auth = MagicMock()
+        p = GmailProvider(auth=auth)
         assert p._service is None
-
         p.get_profile()
-
-        mock_get_svc.assert_called_once()
-        assert p._service is sentinel
+        auth.get_service.assert_called_once_with("gmail", "v1")
+        assert p._service is auth.get_service.return_value

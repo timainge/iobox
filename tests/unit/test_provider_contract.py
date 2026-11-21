@@ -55,7 +55,7 @@ FULL_RETRIEVAL_KEYS = {"body", "content_type", "attachments"}
 @pytest.fixture
 def gmail_provider():
     """Return a GmailProvider with a mock Gmail service."""
-    p = GmailProvider()
+    p = GmailProvider(auth=MagicMock())
     p._service = MagicMock(name="gmail_service")
     return p
 
@@ -122,10 +122,9 @@ class TestABCCompleteness:
 
     def test_providers_are_instantiable(self):
         """Non-abstract classes should be instantiable without errors."""
-        # GmailProvider() and OutlookProvider() should not raise TypeError
-        # (which ABC raises for unimplemented abstract methods)
-        g = GmailProvider()
-        o = OutlookProvider()
+        # An unimplemented abstract method would make construction raise TypeError.
+        g = GmailProvider(auth=MagicMock())
+        o = OutlookProvider(auth=MagicMock())
         assert isinstance(g, EmailProvider)
         assert isinstance(o, EmailProvider)
 
@@ -193,10 +192,9 @@ class TestGmailReturnTypes:
         result = gmail_provider.download_attachment("m1", "att1")
         assert isinstance(result, bytes)
 
-    @patch("iobox.providers.google.auth.get_gmail_profile")
-    def test_get_sync_state_returns_str(self, mock_profile, gmail_provider):
-        mock_profile.return_value = {"historyId": "12345"}
-        result = gmail_provider.get_sync_state()
+    def test_get_sync_state_returns_str(self, gmail_provider):
+        with patch.object(type(gmail_provider), "get_profile", return_value={"historyId": "12345"}):
+            result = gmail_provider.get_sync_state()
         assert isinstance(result, str)
 
     @patch("iobox.providers.google._retrieval.get_label_map")
@@ -205,14 +203,11 @@ class TestGmailReturnTypes:
         result = gmail_provider.list_tags()
         assert isinstance(result, dict)
 
-    @patch("iobox.providers.google.auth.get_gmail_profile")
     @patch("iobox.providers.google._search.get_new_messages")
-    def test_get_new_messages_with_token_returns_tuple(
-        self, mock_get_new, mock_profile, gmail_provider
-    ):
+    def test_get_new_messages_with_token_returns_tuple(self, mock_get_new, gmail_provider):
         mock_get_new.return_value = ["m1", "m2"]
-        mock_profile.return_value = {"historyId": "99999"}
-        result = gmail_provider.get_new_messages_with_token("12345")
+        with patch.object(type(gmail_provider), "get_profile", return_value={"historyId": "99999"}):
+            result = gmail_provider.get_new_messages_with_token("12345")
         assert isinstance(result, tuple)
         message_ids, new_token = result
         assert isinstance(message_ids, list)

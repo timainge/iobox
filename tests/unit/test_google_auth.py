@@ -6,7 +6,7 @@ Tests cover:
 - get_credentials() — load, refresh, new-flow paths
 - get_service() — passes correct API name/version to build()
 - modes.get_google_scopes() — scope aggregation
-- modes._tier_for_mode() — tier mapping
+- modes.tier_for_mode() — tier mapping
 """
 
 from __future__ import annotations
@@ -87,14 +87,14 @@ class TestGoogleAuth:
     ) -> None:
         custom = str(tmp_path / "custom_creds.json")
         monkeypatch.setenv("IOBOX_GOOGLE_CLIENT_SECRETS", custom)
-        auth = GoogleAuth(credentials_dir=str(tmp_path))
+        auth = GoogleAuth(account="me@gmail.com", credentials_dir=str(tmp_path))
         assert str(auth.credentials_file) == custom
 
     def test_credentials_file_fallback_to_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
-        auth = GoogleAuth(credentials_dir=str(tmp_path))
+        auth = GoogleAuth(account="me@gmail.com", credentials_dir=str(tmp_path))
         assert auth.credentials_file == tmp_path / "credentials.json"
 
     def test_get_credentials_returns_cached_when_valid(
@@ -516,19 +516,19 @@ class TestGetGoogleScopes:
 
 class TestTierForMode:
     def test_readonly_maps_to_readonly(self) -> None:
-        from iobox.modes import _tier_for_mode
+        from iobox.modes import tier_for_mode
 
-        assert _tier_for_mode("readonly") == "readonly"
+        assert tier_for_mode("readonly") == "readonly"
 
     def test_standard_maps_to_standard(self) -> None:
-        from iobox.modes import _tier_for_mode
+        from iobox.modes import tier_for_mode
 
-        assert _tier_for_mode("standard") == "standard"
+        assert tier_for_mode("standard") == "standard"
 
     def test_dangerous_maps_to_standard(self) -> None:
-        from iobox.modes import _tier_for_mode
+        from iobox.modes import tier_for_mode
 
-        assert _tier_for_mode("dangerous") == "standard"
+        assert tier_for_mode("dangerous") == "standard"
 
 
 class TestAccountValidation:

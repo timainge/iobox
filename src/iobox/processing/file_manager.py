@@ -501,26 +501,23 @@ class SyncState:
 
 
 def download_email_attachments(
-    service: Any = None,
-    email_data: dict[str, Any] | None = None,
-    output_dir: str = "",
+    email_data: dict[str, Any],
+    output_dir: str,
+    download_fn: Any,
     attachment_filters: list[str] | None = None,
-    download_fn: Any | None = None,
     include_inline: bool = False,
 ) -> dict[str, Any]:
     """
     Download all attachments for an email.
 
     Args:
-        service: Authenticated Gmail API service (legacy — used when *download_fn* is ``None``).
         email_data: Email data dictionary.
         output_dir: Directory to save attachments to.
         attachment_filters: List of file extensions to filter by (e.g. ['pdf', 'docx']).
             Case-insensitive; a leading dot is ignored. When set, attachments
             without an extension are skipped.
-        download_fn: Optional callable ``(message_id, attachment_id) -> bytes``.
-            When provided, it is used instead of the Gmail-specific download path
-            so that any provider backend can supply attachment data.
+        download_fn: Callable ``(message_id, attachment_id) -> bytes`` — the
+            provider's ``download_attachment``.
         include_inline: When ``False`` (default), inline parts (signature logos,
             cid-referenced images) are skipped so only real document attachments
             are saved. Set ``True`` to download inline parts too.
@@ -529,14 +526,8 @@ def download_email_attachments(
         dict: Result with downloaded_count, skipped_count, errors list, and a
         ``saved`` manifest of ``{filename, path, inline, mime_type, size}`` dicts.
     """
-    if download_fn is None:
-        from iobox.providers.google._retrieval import download_attachment as _dl
-
-        def download_fn(message_id: str, attachment_id: str) -> bytes:
-            return _dl(service, message_id, attachment_id)
-
-    message_id = email_data.get("message_id", "")  # type: ignore[union-attr]  # caller guarantees non-None at this point
-    attachments = email_data.get("attachments", [])  # type: ignore[union-attr]
+    message_id = email_data.get("message_id", "")
+    attachments = email_data.get("attachments", [])
 
     if not attachments:
         logger.info("No attachments found")

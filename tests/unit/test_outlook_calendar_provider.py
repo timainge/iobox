@@ -10,7 +10,7 @@ call to a method python-o365 does not have — ``Schedule.search_events``,
 
 from __future__ import annotations
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -41,17 +41,7 @@ class TestInit:
             patch("iobox.providers.o365.calendar.HAS_O365", False),
             pytest.raises(ImportError, match="O365"),
         ):
-            OutlookCalendarProvider()
-
-    def test_legacy_path_requests_calendar_scopes_for_mode(self, tmp_path) -> None:
-        pytest.importorskip("O365")
-        p = OutlookCalendarProvider(account_email="a@b.com", credentials_dir=str(tmp_path))
-        with patch("iobox.providers.o365.auth.MicrosoftAuth") as auth_cls:
-            p.authenticate()
-        kwargs = auth_cls.call_args.kwargs
-        assert kwargs["scopes"] == ["basic", "Calendars.Read"]
-        assert kwargs["mode"] == "readonly"
-        assert kwargs["credentials_dir"] == str(tmp_path)
+            OutlookCalendarProvider(auth=MagicMock())
 
 
 # ---------------------------------------------------------------------------

@@ -927,9 +927,7 @@ def make_calendar_provider(
     graph.route("DELETE", r"/me/events/[^/]+", lambda c: (204, None))
     graph.route("POST", r"/me/events/[^/]+/(accept|decline|tentativelyAccept)", _respond)
 
-    provider = OutlookCalendarProvider(
-        account_email="user@example.com", mode=mode, auth=FakeAuth(make_real_account(graph))
-    )
+    provider = OutlookCalendarProvider(auth=FakeAuth(make_real_account(graph)), mode=mode)
     provider.graph = graph  # type: ignore[attr-defined]
     provider.events = store  # type: ignore[attr-defined]
     return provider
@@ -1043,9 +1041,7 @@ def make_onedrive_provider(
     graph.route("GET", r"/me/drive/search\(q='.*'\)", lambda c: {"value": list(store.values())})
     graph.route("GET", r"/me/drive/sharedWithMe", lambda c: {"value": list(store.values())})
 
-    provider = OneDriveProvider(
-        account_email="user@example.com", mode=mode, auth=FakeAuth(make_real_account(graph))
-    )
+    provider = OneDriveProvider(auth=FakeAuth(make_real_account(graph)), mode=mode)
     provider.graph = graph  # type: ignore[attr-defined]
     provider.items = store  # type: ignore[attr-defined]
     return provider
