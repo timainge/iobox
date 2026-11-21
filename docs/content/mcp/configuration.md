@@ -16,22 +16,22 @@ Always restart Claude Desktop fully after editing.
 | Variable | Default | Purpose |
 |---|---|---|
 | `IOBOX_MODE` | `standard` | Which tools are registered: `readonly`, `standard`, or `dangerous` |
-| `IOBOX_ACCOUNT` | `default` | Account for the single-account Gmail fallback (no workspace configured) |
-| `CREDENTIALS_DIR` | process working directory | Credentials and tokens for the single-account fallback |
-| `GOOGLE_APPLICATION_CREDENTIALS` | `credentials.json` | Path to the Google OAuth client file |
-| `OUTLOOK_CLIENT_ID` | — | Required for Microsoft 365 slots |
+| `IOBOX_HOME` | `~/.iobox` | Workspace configs, tokens, and the Google OAuth client |
+| `IOBOX_GOOGLE_CLIENT_SECRETS` | `$IOBOX_HOME/credentials.json` | Google OAuth client file. Only sign-in (`iobox space add/login`) reads it; tools refuse any path pointing at it |
+| `OUTLOOK_CLIENT_ID` | — | Required for Microsoft 365 accounts |
+| `OUTLOOK_CLIENT_SECRET` | — | Only for a confidential-client app registration |
 | `OUTLOOK_TENANT_ID` | `common` | Microsoft 365 tenant |
 | `IOBOX_MCP_ROOT` | `~/iobox` | The only directory MCP tools may read from or write to (see below) |
 
-Workspace configs and tokens are always read from `~/.iobox/`.
+The server also loads a `.env` file from its working directory (or the nearest parent), so these can live there instead of in the host config. If you set `IOBOX_HOME` for the CLI, set the same value for the server.
 
 ## File access root
 
-Every filesystem path a tool accepts — `output_dir` on the save tools, `output_path` on `download_email_attachment` and `download_file`, `attachments` on `send_email` and `create_gmail_draft`, and `local_path` on `upload_file` — is confined to `IOBOX_MCP_ROOT` (default `~/iobox`, created on first use):
+Every filesystem path a tool accepts — `output_dir` on the save tools, `output_path` on `download_email_attachment` and `download_file`, `attachments` on `send_email` and `create_draft`, and `local_path` on `upload_file` — is confined to `IOBOX_MCP_ROOT` (default `~/iobox`, created on first use):
 
 - Relative paths resolve under the root; `output_dir` defaults to the root itself.
 - Absolute paths are accepted only if they resolve inside the root. Symlinks are resolved first, so a link inside the root can't point outside it.
-- Anything under `~/.iobox/` (workspace tokens) and the single-account credential and token files in `CREDENTIALS_DIR` are always refused, even if the root contains them.
+- Anything under `IOBOX_HOME` (tokens and configs) and the Google OAuth client file are always refused, even if the root contains them.
 - `download_email_attachment` and `download_file` never overwrite an existing file; they return an error so the assistant can pick another name.
 
 A refused path comes back as `{"error": "..."}`. To let the assistant attach or upload a file, put it inside the root first.
@@ -45,11 +45,19 @@ A refused path comes back as `{"error": "..."}`. To let the assistant attach or 
 
 | Mode | Adds | Tools |
 |---|---|---|
-| `readonly` | Reads and saves to local disk | `search_gmail`, `get_email`, `get_emails`, `save_email`, `save_thread`, `save_emails_by_query`, `download_email_attachment`, `list_gmail_drafts`, `list_labels`, `check_auth`, `search_workspace`, `semantic_search_workspace`, `list_events`, `get_event`, `save_event`, `list_files`, `get_file`, `get_file_content`, `save_file`, `download_file`, `list_workspaces`, `get_active_workspace`, `list_provider_slots`, `workspace_auth_status` |
-| `standard` | Drafts (create and delete only), labels, calendar and file writes, switching workspace | `create_gmail_draft`, `delete_gmail_draft`, `create_label`, `modify_labels`, `batch_modify_gmail_labels`, `create_event`, `update_event`, `rsvp_event`, `upload_file`, `create_folder`, `delete_file`, `set_active_workspace` |
-| `dangerous` | Outbound mail (including sending drafts) and irreversible actions | `send_email`, `send_gmail_draft`, `forward_gmail`, `batch_forward_gmail`, `trash_gmail`, `untrash_gmail`, `batch_trash_gmail`, `delete_event` |
+| `readonly` | Reads and saves to local disk | `search_emails`, `get_email`, `get_emails`, `save_email`, `save_thread`, `save_emails_by_query`, `download_email_attachment`, `list_drafts`, `list_labels`, `search_workspace`, `semantic_search_workspace`, `list_events`, `get_event`, `save_event`, `list_files`, `get_file`, `get_file_content`, `save_file`, `download_file`, `list_workspaces`, `list_provider_slots`, `auth_status` |
+| `standard` | Reversible writes: drafts (create and delete only), labels, untrash, calendar and file writes, switching workspace | `create_draft`, `delete_draft`, `create_label`, `modify_labels`, `batch_modify_labels`, `untrash_email`, `create_event`, `update_event`, `rsvp_event`, `upload_file`, `create_folder`, `set_active_workspace` |
+| `dangerous` | Outbound mail (including sending drafts) and deletion | `send_email`, `send_draft`, `forward_email`, `batch_forward_emails`, `trash_email`, `batch_trash_emails`, `delete_event`, `delete_file` |
 
-`standard` can create drafts but not send them — `send_gmail_draft` is in `dangerous`, so no `standard` tool sends mail. Accounts added with `--read` hold read-only tokens and reject all writes regardless of mode — see [access modes](../get-started/concepts.md#access-modes).
+`standard` can create drafts but not send them — `send_draft` is in `dangerous`, so no `standard` tool sends mail.
+
+**Account modes apply too.** Each account in the workspace has its own mode (`iobox space add --mode …`, changed with `iobox space mode`). A registered tool still refuses to act on an account whose mode is lower than the tool's, with an error such as:
+
+```text
+'you-gmail' is a standard account, but send_email needs dangerous. Run `iobox space mode google-yougmailcom dangerous` to allow it.
+```
+
+So to let an assistant send mail, run the server with `IOBOX_MODE=dangerous` **and** give the sending account `dangerous`. See [access modes](../get-started/concepts.md#access-modes).
 
 The allowlists live in `src/iobox/modes.py`.
 
@@ -119,6 +127,8 @@ Run a read-only server for everyday use and a `dangerous` one that you enable on
 
 ## Without a workspace
 
-If no workspace is configured — no `workspace` argument and no active workspace — email tools fall back to a single Gmail account using `CREDENTIALS_DIR`, `IOBOX_ACCOUNT`, and `credentials.json` — the same setup as the [CLI email commands](../cli/index.md). Calendar, file, and cross-type tools require a workspace.
+Every tool needs a workspace. If there is no `workspace` argument and no active workspace, every tool returns an error telling you to run `iobox space create NAME` and `iobox space add …`; there is no single-account fallback. Likewise, a `workspace` argument that names a missing workspace, or a workspace with no accounts of the kind a tool needs, is reported as `{"error": ...}`.
 
-The fallback is used only in that case. If a `workspace` argument names a workspace that doesn't exist, or the active workspace fails to load, or the workspace has no email accounts, the tool returns `{"error": ...}` instead of quietly using a different account.
+## Sign-in
+
+The server never opens a browser. It uses the tokens saved by `iobox space add` / `iobox space login`; an account that isn't signed in, or whose token no longer works, makes its tools return an error telling you to run `iobox space login` in a terminal. The server loads the workspace and its tokens on every call, so new accounts and fresh sign-ins are picked up without restarting the host.

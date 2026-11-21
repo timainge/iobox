@@ -9,10 +9,10 @@ iobox normalises results across providers, but the underlying services differ. T
 - **Labels** map to iobox tags. Nested labels use `/` (`Clients/Acme`).
 - Rate-limited batch fetches are retried automatically.
 
-| Mode | Scopes |
+| Account mode | Scopes |
 |---|---|
-| read-only | `gmail.readonly` |
-| read-write | `gmail.modify`, `gmail.compose` |
+| `readonly` | `gmail.readonly` |
+| `standard` / `dangerous` | `gmail.modify`, `gmail.compose` |
 
 ## Google Calendar
 
@@ -21,10 +21,10 @@ iobox normalises results across providers, but the underlying services differ. T
 - `meeting_url` is taken from the Google Meet link or the conference entry points.
 - Incremental sync is available in the SDK via `get_sync_state()` / `get_new_events(token)`.
 
-| Mode | Scope |
+| Account mode | Scope |
 |---|---|
-| read-only | `calendar.readonly` |
-| read-write | `calendar` |
+| `readonly` | `calendar.readonly` |
+| `standard` / `dangerous` | `calendar` |
 
 ## Google Drive
 
@@ -40,10 +40,10 @@ iobox normalises results across providers, but the underlying services differ. T
 | Google Slides | Exported as plain text |
 | Other binary files | Metadata only — use `download_file` for the bytes |
 
-| Mode | Scope |
+| Account mode | Scope |
 |---|---|
-| read-only | `drive.readonly` |
-| read-write | `drive` |
+| `readonly` | `drive.readonly` |
+| `standard` / `dangerous` | `drive` |
 
 ## Outlook
 
@@ -52,13 +52,13 @@ iobox normalises results across providers, but the underlying services differ. T
 - **Message IDs are ImmutableIds** (`Prefer: IdType="ImmutableId"` on every Graph request), stable across folder moves.
 - **Categories** map to iobox tags.
 - **Bulk operations** (mark read, archive, trash, tag) use Graph `$batch`. Throttled items (HTTP 429) are retried up to 3 times, honouring `Retry-After` (capped at 30 s); items that still fail are reported together after the whole batch has run.
-- **Incremental sync** (SDK `get_sync_state()` / `get_new_messages()`) uses a Graph delta link on the Inbox; an expired delta link triggers a full re-sync. `iobox save --sync` uses the provider-neutral query window instead.
+- **Incremental sync** (SDK `get_sync_state()` / `get_new_messages()`) uses a Graph delta link on the Inbox; an expired delta link triggers a full re-sync. `iobox email save --sync` uses the provider-neutral query window instead.
 - **Attachments** on new drafts and sent messages: small files go in the create request; once they total more than 3 MB the rest are added to the saved draft, files over 3 MB through a chunked upload session. Sending always saves a draft first and then sends it.
 
-| Mode | Scopes |
+| Account mode | Scopes |
 |---|---|
-| read-only | `Mail.Read` |
-| read-write | `Mail.ReadWrite`, `Mail.Send` |
+| `readonly` | `Mail.Read` |
+| `standard` / `dangerous` | `Mail.ReadWrite`, `Mail.Send` |
 
 ## Outlook Calendar
 
@@ -66,24 +66,24 @@ iobox normalises results across providers, but the underlying services differ. T
 - **Text search is done client-side** over the window — Graph doesn't support `$search` on events.
 - Incremental event sync is not implemented.
 
-| Mode | Scopes |
+| Account mode | Scopes |
 |---|---|
-| read-only | `Calendars.Read` |
-| read-write | `Calendars.ReadWrite` |
+| `readonly` | `Calendars.Read` |
+| `standard` / `dangerous` | `Calendars.ReadWrite` |
 
 ## OneDrive
 
 - `delete_file` sends items to the OneDrive recycle bin; `permanent=True` deletes permanently (Graph `permanentDelete`, available on OneDrive for Business and SharePoint only).
-- Not yet addable via `iobox space add`; available through the [SDK](../sdk/providers.md).
+- Not yet addable via `iobox space add` (`--drive` is rejected for `o365`). Add `"drive"` to an `o365` entry's `scopes` in the space TOML by hand, or use it through the [SDK](../sdk/providers.md#microsoft-365).
 
-| Mode | Scopes |
+| Account mode | Scopes |
 |---|---|
-| read-only | `Files.Read.All` |
-| read-write | `Files.ReadWrite.All` |
+| `readonly` | `Files.Read.All` |
+| `standard` / `dangerous` | `Files.ReadWrite.All` |
 
 ## Microsoft 365 tokens
 
-Tokens are stored per account and tier at `~/.iobox/tokens/ACCOUNT/microsoft_token_{readonly|standard}.txt` (0600). A read-only session never reuses a read-write token. Tokens from older iobox versions (`microsoft_token.txt`, `o365_token.txt`) are migrated into the `standard` tier on first use.
+Tokens are stored per account and tier at `~/.iobox/tokens/ACCOUNT/microsoft_token_{readonly|standard}.txt` (0600); `dangerous` accounts use the `standard` token. A `readonly` account never reuses a read-write token. Tokens from older iobox versions (`microsoft_token.txt`, `o365_token.txt`) are migrated into the `standard` tier on first use.
 
 !!! warning
     Microsoft 365 providers are verified against the real python-o365 library, but have not yet been tested end-to-end against a real tenant.

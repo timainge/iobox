@@ -67,21 +67,11 @@ nav:
     - Local Development: mcp/local-development.md
   - CLI:
     - Overview: cli/index.md
-    - Workspaces:
-      - space: cli/space.md
-    - Email:
-      - search: cli/search.md
-      - save: cli/save.md
-      - send: cli/send.md
-      - forward: cli/forward.md
-      - Drafts: cli/drafts.md
-      - label: cli/label.md
-      - trash: cli/trash.md
-      - auth-status: cli/auth-status.md
-    - Calendar:
-      - events: cli/events.md
-    - Files:
-      - files: cli/files.md
+    - space: cli/space.md
+    - email: cli/email.md
+    - events: cli/events.md
+    - files: cli/files.md
+    - search: cli/search.md
   - SDK:
     - Overview: sdk/index.md
     - Workspace: sdk/workspace.md
@@ -92,3 +82,4 @@ nav:
     - Configuration: reference/configuration.md
     - Output Format: reference/output-format.md
     - Provider Behaviour: reference/providers.md
+    - Migrating to 0.8: reference/migrating-0.8.md

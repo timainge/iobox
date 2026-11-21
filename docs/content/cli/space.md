@@ -1,10 +1,10 @@
 # space
 
-Manage workspaces ("spaces") and the service sessions inside them.
+Manage workspaces ("spaces") and the accounts inside them.
 
-A space is a named config at `~/.iobox/workspaces/NAME.toml` listing service sessions (one account plus the services enabled for it). The [`events`](events.md) and [`files`](files.md) commands and the MCP server use the active space; the top-level email commands (`search`, `save`, `send`, ...) do not. See [Concepts](../get-started/concepts.md) for workspaces, slots, and access modes.
+A space is a named config at `~/.iobox/workspaces/NAME.toml` listing service sessions: one account plus the services enabled for it and its [mode](#mode). Every other command, the MCP server, and the SDK work on a space. See [Concepts](../get-started/concepts.md) for workspaces, slots, and access modes.
 
-**Access mode:** `space` is allowed in every global `--mode`. A session's own read/write level is set with `--read` on [`add`](#add).
+**Access mode:** `space` commands are allowed in every global `--mode`.
 
 ## Subcommands
 
@@ -13,19 +13,22 @@ A space is a named config at `~/.iobox/workspaces/NAME.toml` listing service ses
 | [`create`](#create) | Create a new space |
 | [`list`](#list) | List all spaces |
 | [`use`](#use) | Switch the active space |
-| [`status`](#status) | Show sessions in the active space and their auth status |
-| [`add`](#add) | Add a service session and authenticate |
-| [`login`](#login) | Re-authenticate a service session |
-| [`logout`](#logout) | Delete a service session's local token |
-| [`remove`](#remove) | Remove a service session |
+| [`status`](#status) | Show accounts, slot names, modes, and sign-in state |
+| [`add`](#add) | Add an account and sign in |
+| [`mode`](#mode) | Change what iobox may do with an account |
+| [`login`](#login) | Sign in to an account again |
+| [`logout`](#logout) | Delete an account's saved token |
+| [`remove`](#remove) | Remove an account from the space |
 
-`add`, `login`, `logout`, `remove`, and `status` act on the active space only.
+`status`, `add`, `mode`, `login`, `logout`, and `remove` act on the active space, or on the one named with the global `--space/-w` (`iobox -w work space status`).
+
+`REF` arguments identify an account by its number, id, or slug, as shown by `status`.
 
 ---
 
 ## create
 
-Create `~/.iobox/workspaces/NAME.toml`. If no space is active yet, the new one becomes active. Fails if the name already exists.
+Create `~/.iobox/workspaces/NAME.toml`. If no space is active yet, the new one becomes active. Fails if the name already exists. Names may contain letters, digits, `_` and `-`.
 
 ```
 iobox space create NAME
@@ -69,77 +72,109 @@ iobox space use work
 
 ## status
 
-Show a table of the active space's sessions: number, service, account, scopes, mode, and whether a token file exists.
+Show the space's accounts: number, service and account, slot name (slug), scopes, mode, and whether a saved token exists. It never contacts Google or Microsoft.
 
 ```
 iobox space status
 ```
 
 ```
-                                 Space: personal (active)
-┏━━━┳━━━━━━━━━┳━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┓
-┃ # ┃ Service ┃ Account          ┃ Scopes               ┃ Mode     ┃ Status              ┃
-┡━━━╇━━━━━━━━━╇━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━┩
-│ 1 │ google  │ you@gmail.com    │ email,calendar,drive │ readonly │ ✓ authenticated     │
-│ 2 │ o365    │ corp@company.com │ email,calendar       │ standard │ ✗ not authenticated │
-└───┴─────────┴──────────────────┴──────────────────────┴──────────┴─────────────────────┘
+Space: personal (active)
+
+#  Account                  Slot          Scopes                Mode       Status
+-  -----------------------  ------------  --------------------  ---------  -------------
+1  google:you@gmail.com     you-gmail     email,calendar,drive  readonly   signed in
+2  o365:corp@company.com    corp-company  email,calendar        standard   not signed in
+
+Sign in with `iobox space login N`.
 ```
+
+The `Slot` column is the email slot name; the account's calendar slot adds `-cal` (`you-gmail-cal`) and its drive slot `-drive` (`you-gmail-drive`). Use these with `--provider`.
+
+If a Google account is configured and no OAuth client file exists, `status` says where it looked (`~/.iobox/credentials.json`, or `IOBOX_GOOGLE_CLIENT_SECRETS`).
 
 ---
 
 ## add
 
-Add a service session to the active space and start the OAuth flow in your browser immediately.
+Add an account to the space and sign in to it in your browser immediately.
 
 ```
 iobox space add SERVICE ACCOUNT [OPTIONS]
 ```
 
-| Argument / Option | Short | Type | Default | Description |
-|---|---|---|---|---|
-| `SERVICE` | | TEXT | *(required)* | `google` or `o365` |
-| `ACCOUNT` | | TEXT | *(required)* | Account email address |
-| `--email` | | FLAG | `False` | Enable email (Gmail / Outlook) |
-| `--calendar` | | FLAG | `False` | Enable calendar (Google Calendar / Outlook Calendar) |
-| `--drive` | | FLAG | `False` | Enable Google Drive. Rejected for `o365` |
-| `--read` | | FLAG | `False` | Read-only session; omit for `standard` (read + write) |
+| Argument / Option | Type | Default | Description |
+|---|---|---|---|
+| `SERVICE` | TEXT | *(required)* | `google` or `o365` |
+| `ACCOUNT` | TEXT | *(required)* | Account email address |
+| `--email` | FLAG | | Enable email (Gmail / Outlook) |
+| `--calendar` | FLAG | | Enable calendar (Google Calendar / Outlook Calendar) |
+| `--drive` | FLAG | | Enable Google Drive. Rejected for `o365` |
+| `--mode` | TEXT | `standard` | What iobox may do with this account: `readonly`, `standard`, or `dangerous` |
+| `--read` | FLAG | | Shorthand for `--mode readonly` |
 
-At least one of `--email`, `--calendar`, `--drive` is required. After sign-in, iobox checks that the signed-in account matches `ACCOUNT` (case-insensitive); on a mismatch the token is discarded and the session is not added.
+At least one of `--email`, `--calendar`, `--drive` is required. A `readonly` account is given read-only OAuth scopes; `standard` and `dangerous` accounts get read-write scopes. `dangerous` additionally allows sending mail and deleting — see [access modes](index.md#access-modes).
 
-Each `SERVICE` + `ACCOUNT` pair can be added to a space only once (account compared case-insensitively). To re-authenticate an existing session use [`space login`](#login); to change its scopes or mode, [`space remove`](#remove) it and add it again.
+After sign-in, iobox checks that the signed-in account matches `ACCOUNT` (case-insensitive); on a mismatch the token is discarded and the account is not added.
 
-The session's slug is derived from the account (`you@gmail.com` → `you-gmail`) and names its workspace slots: the email slot is `you-gmail`, the calendar slot `you-gmail-cal`, and the drive slot `you-gmail-drive`. Use these with `--provider` on [`events`](events.md) and [`files`](files.md).
+Each `SERVICE` + `ACCOUNT` pair can be added to a space only once. To sign in again use [`login`](#login); to change its mode use [`mode`](#mode); to change its services, [`remove`](#remove) it and add it again.
 
 ```bash
 iobox space add google you@gmail.com --email --calendar --drive --read
 iobox space add google work@company.com --email --calendar
+iobox space add google you@gmail.com --email --mode dangerous     # may send mail
 iobox space add o365 corp@company.com --email --calendar
 ```
 
 ```
-Opening browser for OAuth... (service: google, account: you@gmail.com)
-Added service session #1 (google/you@gmail.com) — authenticated ✓
-  id:     google-yougmailcom
-  slug:   you-gmail
+Opening browser to sign in... (service: google, account: you@gmail.com)
+Added #1 (google/you@gmail.com) to 'personal' — signed in ✓
+  slot:   you-gmail
   mode:   readonly
   scopes: email, calendar, drive
 ```
 
-Google tokens are stored at `~/.iobox/tokens/ACCOUNT/token_{readonly|standard}.json`; the Google OAuth client is read from `GOOGLE_APPLICATION_CREDENTIALS` or `~/.iobox/credentials.json`. `o365` needs `OUTLOOK_CLIENT_ID` set; its token is stored at `~/.iobox/tokens/ACCOUNT/microsoft_token.txt`. See [Connect Google](../get-started/connect-google.md) and [Connect Microsoft](../get-started/connect-microsoft.md).
+Google needs an OAuth client at `~/.iobox/credentials.json` (or `IOBOX_GOOGLE_CLIENT_SECRETS`); tokens are stored at `~/.iobox/tokens/ACCOUNT/token_{readonly|standard}.json`. `o365` needs `OUTLOOK_CLIENT_ID`; its token is stored at `~/.iobox/tokens/ACCOUNT/microsoft_token_{readonly|standard}.txt`. See [Connect Google](../get-started/connect-google.md) and [Connect Microsoft 365](../get-started/connect-microsoft.md).
 
-To change a session's services or mode, [`remove`](#remove) it and `add` it again; `login` reuses the existing settings.
+---
+
+## mode
+
+Change what iobox may do with an account.
+
+```
+iobox space mode REF MODE
+```
+
+`MODE` is `readonly`, `standard`, or `dangerous`.
+
+```bash
+iobox space mode 1 dangerous
+iobox space mode corp-company readonly
+```
+
+```
+#1 (google/you@gmail.com): standard → dangerous
+```
+
+Moving between `readonly` and `standard`/`dangerous` changes the OAuth scopes the account needs, so iobox asks you to sign in again:
+
+```
+#1 (google/you@gmail.com): readonly → standard
+This needs a new sign-in with different permissions: `iobox space login 1`
+```
+
+`standard` ↔ `dangerous` uses the same token and takes effect immediately.
 
 ---
 
 ## login
 
-Re-run OAuth for an existing session, with its existing services and mode. Useful when a token has expired or been revoked.
+Sign in to an account again, with its existing services and mode. Use it when a token has expired or been revoked, after `logout`, or after `mode` asks for it.
 
 ```
 iobox space login REF
 ```
-
-`REF` is the session number, id, or slug (as shown by `add` / `status`).
 
 ```bash
 iobox space login 1
@@ -150,7 +185,7 @@ iobox space login corp-company
 
 ## logout
 
-Delete the local token file for a session. The session stays in the space config, and the token is not revoked with the provider. Run `iobox space login REF` to authenticate again.
+Delete the account's saved token. The account stays in the space, and the token is not revoked with the provider. Run `iobox space login REF` to sign in again.
 
 ```
 iobox space logout REF
@@ -164,31 +199,16 @@ iobox space logout 2
 
 ## remove
 
-Remove a session from the active space. Its token file is left on disk.
+Remove an account from the space. Its token file stays on disk until you run `logout` (run that first if you want it gone).
 
 ```
 iobox space remove REF [OPTIONS]
 ```
 
-| Option | Short | Type | Default | Description |
-|---|---|---|---|---|
-| `--yes` | `-y` | FLAG | `False` | Skip the confirmation prompt |
+| Option | Short | Description |
+|---|---|---|
+| `--yes` | `-y` | Skip the confirmation prompt |
 
 ```bash
 iobox space remove corp-company --yes
-```
-
----
-
-## workspace use / workspace status
-
-`iobox workspace` is a shortcut group:
-
-| Command | Equivalent |
-|---|---|
-| `iobox workspace use NAME` | Same as `iobox space use NAME` |
-| `iobox workspace status [--workspace/-w NAME]` | Plain-text list of a space's sessions (number, service, account, scopes, mode). Unlike `space status`, it does not show auth status, but it can target a space other than the active one with `-w` |
-
-```bash
-iobox workspace status -w work
 ```

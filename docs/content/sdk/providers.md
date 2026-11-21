@@ -12,7 +12,7 @@ All ABCs live in `iobox.providers.base` and are re-exported from `iobox.provider
 
 ## Using a provider directly
 
-Use a provider directly when you only need one account, or for writes.
+Use a provider directly when you only need one account, or for writes. Every provider takes an `auth=` object — `GoogleAuth` or `MicrosoftAuth` — which requires the `account` the token belongs to. Tokens are read from `~/.iobox/tokens/ACCOUNT/` (or `$IOBOX_HOME`), so providers built this way share tokens with your workspace. (To get a provider for an account already in a workspace, `load_workspace().slot("email", "you-gmail").provider` is simpler — see [Workspace](workspace.md#writes).)
 
 ### Google
 
@@ -28,7 +28,6 @@ from iobox.providers.base import EmailQuery, FileQuery
 auth = GoogleAuth(
     account="you@gmail.com",
     scopes=get_google_scopes(["email", "drive"], "standard"),
-    credentials_dir="/Users/you/.iobox",   # reuse tokens created by `iobox space add`
     tier="standard",                        # token_standard.json
 )
 
@@ -43,40 +42,36 @@ docs = drive.list_files(FileQuery(text="quarterly report"))
     Calendar and Drive providers also take `mode=` (default `"readonly"`), which gates their write methods independently of the token. Pass `mode="standard"` to enable writes.
 
 !!! note
-    `GoogleAuth` defaults `credentials_dir` to the current working directory. Pass `~/.iobox` (expanded) to share tokens with your workspace.
+    `GoogleAuth` defaults `credentials_dir` to the iobox home (`~/.iobox`, or `$IOBOX_HOME`). Pass another directory only to keep tokens separate from your workspace.
 
 ### Microsoft 365
 
 ```python
 from iobox.providers.o365.auth import MicrosoftAuth, get_microsoft_scopes
+from iobox.providers.o365.calendar import OutlookCalendarProvider
 from iobox.providers.o365.email import OutlookProvider
+from iobox.providers.o365.files import OneDriveProvider
 
 auth = MicrosoftAuth(
     account="you@company.com",
-    scopes=get_microsoft_scopes(["email"], "readonly"),
-    credentials_dir="/Users/you/.iobox",
+    scopes=get_microsoft_scopes(["email", "calendar", "drive"], "readonly"),
+    mode="readonly",                       # microsoft_token_readonly.txt
 )
-outlook = OutlookProvider(auth=auth)
+outlook  = OutlookProvider(auth=auth)
+calendar = OutlookCalendarProvider(auth, mode="readonly")
+onedrive = OneDriveProvider(auth, mode="readonly")
 ```
 
-Requires `pip install 'iobox[outlook]'` and `OUTLOOK_CLIENT_ID` in the environment.
+Requires `pip install 'iobox[outlook]'` and `OUTLOOK_CLIENT_ID` in the environment (`OUTLOOK_TENANT_ID` and `OUTLOOK_CLIENT_SECRET` are optional).
 
-### Factory
-
-`iobox.providers.get_provider(name)` instantiates a provider by name with environment-based defaults, importing optional dependencies lazily:
-
-```python
-from iobox.providers import get_provider
-gmail = get_provider("gmail")   # gmail | outlook | google_calendar | google_drive | outlook_calendar | onedrive
-```
-
-The return type follows the name for type checkers: `"gmail"`/`"outlook"` → `EmailProvider`, `"google_calendar"`/`"outlook_calendar"` → `CalendarProvider`, `"google_drive"`/`"onedrive"` → `FileProvider`. A name only known at runtime (a plain `str`) gives the union of the three.
+!!! note "No provider factory"
+    `iobox.providers.get_provider()` was removed in 0.8. Build providers with an auth object as above, or take them from a workspace slot.
 
 ## EmailProvider
 
 | Group | Methods |
 |---|---|
-| Read | `search_emails(query)`, `get_email_content(message_id)`, `batch_get_emails(ids)`, `get_thread(thread_id)`, `download_attachment(message_id, attachment_id)`, `get_profile()` |
+| Read | `search_emails(query)`, `get_email_content(message_id, preferred_content_type)`, `batch_get_emails(ids)`, `get_thread(thread_id)`, `download_attachment(message_id, attachment_id)`, `get_profile()` |
 | Send & drafts | `send_message(to, subject, body, cc, bcc, content_type, attachments)`, `forward_message(message_id, to, comment)`, `create_draft(…)`, `list_drafts()`, `send_draft(id)`, `delete_draft(id)` |
 | Organise | `mark_read`, `set_star`, `archive`, `trash`, `untrash`, `add_tag`, `remove_tag`, `list_tags`, `create_tag`, and `batch_*` variants |
 | Sync | `get_sync_state()`, `get_new_messages(sync_token)`, `get_new_messages_with_token(sync_token)` |

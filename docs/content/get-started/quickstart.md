@@ -4,6 +4,9 @@ From zero to searching your email, calendar, and files in about five minutes. Th
 
 **Before you start:** [install iobox](installation.md) and save your Google OAuth client as `~/.iobox/credentials.json` ([how](connect-google.md#1-create-an-oauth-client)).
 
+!!! note "Upgrading from 0.7?"
+    The single-account email commands and `CREDENTIALS_DIR` setup are gone. See [Migrating to 0.8](../reference/migrating-0.8.md).
+
 ## 1. Create a workspace and add an account
 
 ```bash
@@ -18,9 +21,14 @@ iobox space status
 ```
 
 ```
-#  service  account        scopes                 mode      status
-1  google   you@gmail.com  email,calendar,drive   readonly  ✓ authenticated
+Space: personal (active)
+
+#  Account               Slot       Scopes                Mode      Status
+-  --------------------  ---------  --------------------  --------  ---------
+1  google:you@gmail.com  you-gmail  email,calendar,drive  readonly  signed in
 ```
+
+`--read` makes this a read-only account. To create drafts, change labels, or send mail later, use `iobox space mode` — see [access modes](concepts.md#access-modes).
 
 ## 2. List calendar events
 
@@ -29,10 +37,12 @@ iobox events list --after 2026-01-01 --before 2026-02-01
 ```
 
 ```
-Title                                    Start              End                Provider
-------------------------------------------------------------------------------------------
-Quarterly planning                       2026-01-12 10:00   2026-01-12 11:00   google_calendar
-Dentist                                  2026-01-20 15:30   2026-01-20 16:00   google_calendar
+Title                                    Start             End               Account
+--------------------------------------------------------------------------------------------
+Quarterly planning                       2026-01-12 10:00  2026-01-12 11:00  you-gmail-cal
+    id: 5k2v9m1q8r7t6s5p4o3n2m1l0k
+Dentist                                  2026-01-20 15:30  2026-01-20 16:00  you-gmail-cal
+    id: 7h3j2k1l0m9n8b7v6c5x4z3a2s
 ```
 
 Every calendar in the workspace is queried in parallel. Add `--provider you-gmail-cal` to target just one.
@@ -40,29 +50,31 @@ Every calendar in the workspace is queried in parallel. Add `--provider you-gmai
 ## 3. Search files
 
 ```bash
-iobox files list --query "budget"
+iobox files list "budget"
 ```
 
 ## 4. Search and save email
 
-The email commands (`search`, `save`, …) act on one account at a time. Point them at the workspace token store so they reuse the token you just created:
+Search every email account in the workspace with Gmail syntax:
 
 ```bash
-export CREDENTIALS_DIR=~/.iobox
-export IOBOX_ACCOUNT=you@gmail.com
-export IOBOX_MODE=readonly
+iobox email search "from:newsletter@example.com" -d 30
 ```
 
-Then search with Gmail syntax:
+```
+Found 1 email(s):
 
-```bash
-iobox search -q "from:newsletter@example.com" -d 30
+1. Weekly Digest
+   ID:   18e4a2b3c1d5f6a7  [you-gmail]
+   From: newsletter@example.com
+   Date: 2026-01-05 09:00
+   Here's what happened this week…
 ```
 
 And save the results as Markdown:
 
 ```bash
-iobox save -q "from:newsletter@example.com" -d 30 -o ./emails
+iobox email save -q "from:newsletter@example.com" -d 30 -o ./emails
 ls ./emails
 ```
 
@@ -83,6 +95,12 @@ Here's what happened this week…
 ```
 
 Run the same `save` with `--sync` later to fetch only new messages.
+
+Or search everything at once — email, events, and files:
+
+```bash
+iobox search "budget"
+```
 
 ## 5. Pick your interface
 

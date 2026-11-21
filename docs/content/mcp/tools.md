@@ -1,15 +1,27 @@
 # Tool Reference
 
-Every tool below is registered only in the [access mode](configuration.md#access-modes) shown. Full docstrings — which hosts surface to the model — are in `src/iobox/mcp_server.py`.
+Every tool below is registered only in the [access mode](configuration.md#access-modes) shown, and acts on an account only if that account's own mode allows it too. Full docstrings — which hosts surface to the model — are in `src/iobox/mcp_server/`.
 
 **Common arguments.** Almost every tool also accepts:
 
-- `provider` — a [slot name](multi-account.md#targeting-one-account). Search and list tools fan out across all slots when omitted; fetch and write tools use the first slot of their type.
-- `workspace` — a workspace name. Defaults to the active workspace.
+- `workspace` — a workspace name. Defaults to the active workspace. With no workspace at all, every tool returns an error.
+- `provider` — a [slot name](multi-account.md#targeting-one-account), as returned in each result's `slot` field and by `list_provider_slots`.
 
-`search_workspace`, `semantic_search_workspace`, and `check_auth` take `workspace` but not `provider`.
+How `provider` is used depends on the tool:
+
+| Kind of tool | Without `provider` | With `provider` |
+|---|---|---|
+| Search and list (`search_emails`, `list_events`, `list_files`, `save_emails_by_query`) | Fans out across every account of that kind | Only that account |
+| Batch (`batch_modify_labels`, `batch_forward_emails`, `batch_trash_emails`) | Searches every email account, then acts on each message through the account it came from | Only that account |
+| Single item (fetch by ID, send, create, delete, drafts, labels) | Uses the only account of that kind; **error** if there are several | That account |
+
+When an assistant gets an error such as *"Workspace 'personal' has several email accounts (you-gmail, work-gmail); choose one with provider/--provider"*, it should retry with the `slot` from the search result it is acting on.
+
+`search_workspace`, `semantic_search_workspace`, `auth_status`, `list_provider_slots`, and the workspace tools take no `provider`.
 
 **File paths.** `output_dir`, `output_path`, `attachments`, and `local_path` are confined to the [file access root](configuration.md#file-access-root) (`IOBOX_MCP_ROOT`, default `~/iobox`). Relative paths resolve under it, and `output_dir="."` means the root itself. Downloads never overwrite an existing file.
+
+**Dates.** `start_date` / `end_date` and `after` / `before` take `YYYY-MM-DD` (or `YYYY/MM/DD`). `end_date` and `before` are inclusive.
 
 ## Cross-type
 
@@ -22,54 +34,54 @@ Every tool below is registered only in the [access mode](configuration.md#access
 
 | Tool | Mode | Description | Key arguments |
 |---|---|---|---|
-| `search_gmail` | readonly | Search email (Gmail syntax; translated for Outlook). Fans out across email slots. | `query`, `max_results=10`, `days=7`, `start_date`, `end_date`, `include_spam_trash` |
+| `search_emails` | readonly | Search email (Gmail syntax on Gmail; free text / basic operators on Outlook). Fans out across email accounts | `query`, `max_results=10`, `days=7`, `start_date`, `end_date`, `include_spam_trash` |
 | `get_email` | readonly | Fetch one message with control over body size | `message_id`, `body="markdown"` (`none`/`text`/`html`/`markdown`), `max_body_chars` |
-| `get_emails` | readonly | Fetch many messages in one call — the fast path for triage | `message_ids`, `body="none"`, `max_body_chars` |
-| `save_email` | readonly | Save one message as Markdown; returns a manifest of written files | `message_id`, `output_dir="."`, `download_attachments`, `attachment_types`, `include_inline` |
+| `get_emails` | readonly | Fetch many messages from one account in one call — the fast path for triage | `message_ids`, `body="none"`, `max_body_chars` |
+| `save_email` | readonly | Save one message as Markdown; returns a manifest of written files | `message_id`, `output_dir="."`, `prefer_html=True`, `download_attachments`, `attachment_types`, `include_inline` |
 | `save_thread` | readonly | Save a whole thread as one Markdown file | `thread_id`, `output_dir="."` |
-| `save_emails_by_query` | readonly | Search and save every match; `sync=True` re-runs the same query from the last complete run and skips saved IDs | `query`, `output_dir`, `max_results=10`, `days=7`, `download_attachments`, `sync` |
+| `save_emails_by_query` | readonly | Search every account (or one) and save each match; `sync=True` re-runs the same query from the last complete run and skips saved IDs | `query`, `output_dir`, `max_results=10`, `days=7`, `start_date`, `end_date`, `download_attachments`, `sync` |
 | `download_email_attachment` | readonly | Download one attachment to disk or return it as base64 | `message_id`, `attachment_id`, `output_path`, `return_base64` |
-| `list_gmail_drafts` | readonly | List drafts | `max_results=10` |
-| `list_labels` | readonly | List labels (Gmail) or categories (Outlook) | — |
-| `create_gmail_draft` | standard | Create a draft | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `attachments` |
-| `send_gmail_draft` | dangerous | Send an existing draft | `draft_id` |
-| `delete_gmail_draft` | standard | Delete a draft | `draft_id` |
+| `list_drafts` | readonly | List drafts on one account | `max_results=10` |
+| `list_labels` | readonly | List labels (Gmail) or categories (Outlook) on one account | — |
+| `create_draft` | standard | Create a draft | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `attachments` |
+| `delete_draft` | standard | Delete a draft | `draft_id` |
 | `create_label` | standard | Create a label, including nested (`Parent/Child`) | `name` |
 | `modify_labels` | standard | Read/unread, star, archive, add/remove label on one message | `message_id`, `mark_read`, `mark_unread`, `star`, `unstar`, `archive`, `add_label`, `remove_label` |
-| `batch_modify_gmail_labels` | standard | Same actions for every message matching a query (see [batch limits](#batch-limits)) | `query`, `max_results=10`, `days=7`, …same flags |
+| `batch_modify_labels` | standard | Same actions for every message matching a query (see [batch limits](#batch-limits)) | `query`, `max_results=10`, `days=7`, `start_date`, `end_date`, …same flags |
+| `untrash_email` | standard | Restore a message from the trash | `message_id` |
 | `send_email` | dangerous | Send a new email | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `attachments` |
-| `forward_gmail` | dangerous | Forward a message | `message_id`, `to`, `note` |
-| `batch_forward_gmail` | dangerous | Forward every message matching a query (see [batch limits](#batch-limits)) | `query`, `to`, `max_results=10`, `days=7`, `start_date`, `end_date`, `note` |
-| `trash_gmail` | dangerous | Move a message to trash | `message_id` |
-| `untrash_gmail` | dangerous | Restore a message from trash | `message_id` |
-| `batch_trash_gmail` | dangerous | Trash every message matching a query (see [batch limits](#batch-limits)) | `query`, `max_results=10`, `days=7` |
+| `send_draft` | dangerous | Send an existing draft | `draft_id` |
+| `forward_email` | dangerous | Forward a message | `message_id`, `to`, `note` |
+| `batch_forward_emails` | dangerous | Forward every message matching a query (see [batch limits](#batch-limits)) | `query`, `to`, `max_results=10`, `days=7`, `start_date`, `end_date`, `note` |
+| `trash_email` | dangerous | Move a message to the trash | `message_id` |
+| `batch_trash_emails` | dangerous | Trash every message matching a query (see [batch limits](#batch-limits)) | `query`, `max_results=10`, `days=7`, `start_date`, `end_date` |
 
-Despite the `gmail` in some names, email tools work against whichever email provider the slot uses (Gmail or Outlook).
+Email tools work against whichever email provider the account uses (Gmail or Outlook).
 
 ### Batch limits
 
-`batch_modify_gmail_labels`, `batch_forward_gmail`, and `batch_trash_gmail` refuse requests that could sweep the whole mailbox:
+`batch_modify_labels`, `batch_forward_emails`, and `batch_trash_emails` refuse requests that could sweep the whole mailbox:
 
 - `query` must be non-empty.
-- `days` must be at least 1 (`batch_forward_gmail` also accepts an explicit `start_date` instead).
+- `days` must be at least 1, unless an explicit `start_date` is given.
 - `max_results` is capped at 100; a larger value is clamped and the result's `detail` says so.
 
-Each message is processed independently, so one failure doesn't stop the rest. The result reports what happened to every message:
+They search every email account (or the `provider` one) and act on each message through the account it came from, checking that account's mode first. Each message is processed independently, so one failure doesn't stop the rest. The result reports what happened to every message:
 
 ```json
-{"trashed_count": 2, "matched_count": 3, "succeeded": ["m1", "m3"], "failed": [{"message_id": "m2", "error": "..."}]}
+{"trashed_count": 2, "matched_count": 3, "succeeded": ["m1", "m3"], "failed": [{"message_id": "m2", "slot": "work-gmail", "error": "..."}]}
 ```
 
-The count key is `modified_count`, `forwarded_count`, or `trashed_count` depending on the tool. `save_emails_by_query` likewise returns a `failed` list for messages it couldn't save.
+The count key is `modified_count`, `forwarded_count`, or `trashed_count` depending on the tool. `save_emails_by_query` likewise returns a `failed` list for messages it couldn't save, and `slot_errors` for accounts that failed to search.
 
 !!! tip "Keeping responses small"
-    A raw HTML email can be tens of thousands of characters. For triage, search first, then call `get_emails(message_ids=[…], body="none")` to scan headers, and only fetch bodies (`body="markdown"`, `max_body_chars=4000`) for the messages that matter.
+    A raw HTML email can be tens of thousands of characters. For triage, search first, then call `get_emails(message_ids=[…], body="none", provider=…)` to scan headers, and only fetch bodies (`body="markdown"`, `max_body_chars=4000`) for the messages that matter.
 
 ## Calendar
 
 | Tool | Mode | Description | Key arguments |
 |---|---|---|---|
-| `list_events` | readonly | List events; fans out across calendar slots | `after`, `before` (YYYY-MM-DD), `text`, `max_results=25` |
+| `list_events` | readonly | List events; fans out across calendars | `after`, `before` (YYYY-MM-DD, inclusive), `text`, `max_results=25` |
 | `get_event` | readonly | Get one event | `event_id` |
 | `save_event` | readonly | Save an event as Markdown | `event_id`, `output_dir="."` |
 | `create_event` | standard | Create an event | `title`, `start`, `end`, `description`, `location`, `attendees`, `all_day` |
@@ -81,28 +93,29 @@ The count key is `modified_count`, `forwarded_count`, or `trashed_count` dependi
 
 | Tool | Mode | Description | Key arguments |
 |---|---|---|---|
-| `list_files` | readonly | Search files; fans out across file slots | `query`, `max_results=20` |
+| `list_files` | readonly | Search files; fans out across drives | `query`, `max_results=20` |
 | `get_file` | readonly | File metadata | `file_id` |
 | `get_file_content` | readonly | Extracted text (Docs → text, Sheets → CSV, text files as-is) | `file_id` |
 | `save_file` | readonly | Save metadata and extracted text as Markdown | `file_id`, `output_dir="."` |
 | `download_file` | readonly | Download the binary to disk | `file_id`, `output_path` |
 | `upload_file` | standard | Upload a local file | `local_path`, `name`, `parent_id` |
 | `create_folder` | standard | Create a folder | `name`, `parent_id` |
-| `delete_file` | standard | Trash a file, or delete permanently | `file_id`, `permanent=False` |
+| `delete_file` | dangerous | Trash a file, or delete permanently | `file_id`, `permanent=False` |
 
 ## Workspace and auth
 
 | Tool | Mode | Description |
 |---|---|---|
-| `list_workspaces` | readonly | All workspaces and which is active |
-| `get_active_workspace` | readonly | The active workspace name |
-| `list_provider_slots` | readonly | Every email/calendar/file slot in a workspace |
-| `workspace_auth_status` | readonly | Live per-slot auth check: calls the profile endpoint for each slot that has a cached token; slots without one are reported as signed out |
-| `check_auth` | readonly | Auth status from cached tokens only (per service for the active or named workspace; the single-account Gmail token otherwise), plus the access mode and what it allows |
+| `list_workspaces` | readonly | All workspaces and which is active (`{"workspaces": [...], "active": ...}`) |
+| `list_provider_slots` | readonly | Every account in a workspace, by kind: `email`, `calendar`, `file` lists of `{name, mode, provider_class}` |
+| `auth_status` | readonly | Sign-in state per account, plus the server's mode and what it allows (see below) |
 | `set_active_workspace` | standard | Switch the active workspace |
+
+`auth_status(workspace=None, live=False)` returns `workspace`, `authenticated` (every account signed in), `services` (`{service, account, slot, mode, scopes, authenticated}` per account), and `mode` / `available_write_ops` / `available_send_ops` describing the server's `IOBOX_MODE`. By default it only checks for saved tokens and never contacts Google or Microsoft. With `live=True` it also calls each signed-in slot to confirm the token works and which account it belongs to, adding `slots` (slot → `{authenticated, account, error}`). It never starts a sign-in.
 
 ## Return values
 
-- Search and list tools return lists of dicts. Email dicts use `from` (not `from_`) for the sender.
-- Write tools return a dict with `message_id` and `status`.
-- Errors are returned as `{"error": "..."}` rather than raised, so the assistant can see and react to them.
+- Search and list tools return lists of dicts, each with a `slot` naming the account it came from. Email dicts use `from` (not `from_`) for the sender.
+- When an account fails during a fan-out, the list ends with one `{"slot": ..., "error": ...}` entry per failed account; results from the other accounts are still returned.
+- Email write tools return a dict with `message_id` and `status`.
+- Every failure — bad input, unknown or ambiguous `provider`, an account whose mode is too low, an account that isn't signed in, a provider error — comes back as `{"error": "..."}` (or `[{"error": "..."}]` for list tools) rather than being raised, so the assistant can see and react to it.

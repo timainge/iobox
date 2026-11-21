@@ -18,15 +18,28 @@ md = convert_file_to_markdown(file)     # YAML frontmatter + content (if fetched
 ### Email
 
 ```python
-from iobox.processing.markdown_converter import convert_email_to_markdown, convert_thread_to_markdown
-from iobox.processing.file_manager import save_email_to_markdown
+from iobox.processing.markdown_converter import (
+    convert_email_to_markdown,
+    convert_thread_to_markdown,
+    email_data_to_dict,
+)
+from iobox.processing.file_manager import download_email_attachments, save_email_to_markdown
 
-data = dict(gmail.get_email_content(message_id, preferred_content_type="text/html"))
-data["from"] = data.pop("from_")                 # converter expects "from"
+provider = ws.slot("email", "you-gmail").provider
+data = email_data_to_dict(provider.get_email_content(message_id, preferred_content_type="text/html"))
+# email_data_to_dict copies EmailData with the sender under "from" (the converters expect it)
 
 md = convert_email_to_markdown(data)
 path = save_email_to_markdown(data, md, "./emails")   # dedup-safe filename, returns path
+
+result = download_email_attachments(
+    data, "./emails", provider.download_attachment,
+    attachment_filters=["pdf"],                     # optional; include_inline=False by default
+)
+# {"downloaded_count": ..., "errors": [...], ...}
 ```
+
+`download_email_attachments(email_data, output_dir, download_fn, attachment_filters=None, include_inline=False)` takes the provider's `download_attachment` method as `download_fn`, so it works for Gmail and Outlook alike.
 
 `convert_thread_to_markdown(messages)` renders a list of messages (from `get_thread`) as one document. HTML bodies are converted to Markdown; signature clutter is cleaned up.
 
@@ -34,7 +47,7 @@ Formats are described in [Output format](../reference/output-format.md).
 
 ### Incremental sync
 
-`iobox.processing.file_manager.SyncState` stores the provider sync token for an output directory, so repeated exports fetch only new messages — the mechanism behind `iobox save --sync`. The state file (`.iobox-sync.json`) is written atomically; if it is ever unreadable, `load()` logs a warning and returns `False`, so the next run does a full sync instead of failing.
+`iobox.processing.file_manager.SyncState` records, per output directory, the query, the start of the last complete run, and the IDs already saved, so repeated exports fetch only new messages — the mechanism behind `iobox email save --sync` and `save_emails_by_query(sync=True)`. `iobox.processing.batch_save.save_emails_matching(ws, query, output_dir, …)` runs the whole search-and-save across a workspace. The state file (`.iobox-sync.json`) is written atomically; if it is ever unreadable, `load()` logs a warning and returns `False`, so the next run does a full sync instead of failing.
 
 ## Summaries
 

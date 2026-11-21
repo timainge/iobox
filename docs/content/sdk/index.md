@@ -10,7 +10,7 @@ Everything the CLI and MCP server do is built on a Python package you can import
 | Use the SDK when… | Use something else when… |
 |---|---|
 | You're writing Python and want typed, in-process access | You want an AI assistant to use iobox → [MCP server](../mcp/index.md) |
-| You need to post-process results (filter, join, summarise, embed) | You just want files on disk → [CLI](../cli/index.md) `save` |
+| You need to post-process results (filter, join, summarise, embed) | You just want files on disk → [CLI](../cli/email.md#save) `email save` |
 | You're building an agent with your own tool definitions | You're scripting from shell → [CLI](../cli/index.md) |
 
 ## Layers
@@ -44,22 +44,29 @@ pip install 'iobox[ai,semantic]'   # + summaries and embeddings
 Configure a workspace with the CLI first ([Quick Start](../get-started/quickstart.md)) — the SDK reuses its config and tokens.
 
 ```python
-from iobox.space_config import get_active_space, load_space
-from iobox.workspace import Workspace
+from iobox.workspace import load_workspace
 
-ws = Workspace.from_config(load_space(get_active_space()))
+ws = load_workspace()          # the active workspace; load_workspace("work") for another
 
 for r in ws.search("invoice", max_results_per_type=5):
     print(r["resource_type"], r["provider_id"], r["created_at"], r["title"])
 ```
 
-`Workspace.from_config` builds providers lazily — no network calls or OAuth happen until the first query.
+`load_workspace` builds providers lazily — no network calls or OAuth happen until the first query. It raises `NoWorkspaceError` if no workspace is active and `WorkspaceLoadError` if the named one is missing or invalid (both are `ValueError` subclasses).
 
 ## Authentication in code
 
 The SDK never needs to open a browser if tokens already exist. Run `iobox space add …` once interactively; after that, scripts, cron jobs, and agents can load the workspace headlessly. Tokens refresh automatically.
 
-If a token is missing, the first API call starts an interactive OAuth flow — avoid this in unattended environments by checking `iobox space status` first.
+If a token is missing, the first API call starts an interactive OAuth flow. In unattended environments, turn that off so a missing token fails fast instead:
+
+```python
+from iobox.auth_policy import set_interactive_auth
+
+set_interactive_auth(False)    # missing/invalid tokens raise InteractiveAuthRequired
+```
+
+The CLI and MCP server do this themselves; only `iobox space add` / `space login` sign in.
 
 ## Next
 

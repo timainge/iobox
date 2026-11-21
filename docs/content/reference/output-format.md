@@ -4,7 +4,7 @@ Every resource iobox saves is a Markdown file with YAML frontmatter. The frontma
 
 ## Email
 
-Produced by `iobox save`, the `save_email` / `save_emails_by_query` MCP tools, and `convert_email_to_markdown` in the SDK.
+Produced by `iobox email save`, the `save_email` / `save_emails_by_query` MCP tools, and `convert_email_to_markdown` in the SDK.
 
 ```markdown
 ---
@@ -41,11 +41,11 @@ HTML bodies are converted to Markdown; plain-text bodies are kept as-is.
 
 **Filenames:** `YYYY-MM-DD-subject-slug.md`. The date comes from the message's `date` (RFC 2822 headers, with or without a weekday, or ISO 8601 as returned by Outlook); if it can't be parsed, today's date is used. When the subject is missing or has no usable characters (e.g. `!!!`), the message ID — with characters outside `A-Z a-z 0-9 _ -` replaced by `_` — takes its place. If the name exists, a numeric suffix is added (`…_1.md`). Batch saves skip messages whose `message_id` already appears in a file in the output directory.
 
-**Threads** (`save_thread`, `iobox save --thread-id`) are written as a single file containing every message in order.
+**Threads** (`save_thread`, `iobox email save --thread`) are written as a single file containing every message in order.
 
 ### Attachments
 
-With attachment downloads enabled, files are written to `OUTPUT_DIR/attachments/MESSAGE_ID/`. Inline parts — signature logos, `cid:` images — are skipped unless you ask for them (`include_inline=True`). A type filter (`--types pdf,docx`) is case-insensitive and skips attachments that have no extension.
+With attachment downloads enabled, files are written to `OUTPUT_DIR/attachments/MESSAGE_ID/`. Inline parts — signature logos, `cid:` images — are skipped unless you ask for them (`include_inline=True`). A type filter (`--attachment-types pdf,docx`, `attachment_types="pdf,docx"`) is case-insensitive and skips attachments that have no extension.
 
 Both the message-ID directory and attachment filenames are sanitised: characters other than letters, digits, `_`, `-`, `.` and space become `_`; `.`/`..`/empty names get a fallback name; trailing dots and spaces are removed; Windows device names (`CON`, `NUL`, `COM1`, … — checked against the part before the first dot) get a `_` prefix; names are capped at 240 UTF-8 bytes, keeping the extension. Paths that would resolve outside the output directory are refused.
 
@@ -62,6 +62,8 @@ The `save_email` MCP tool returns a manifest so callers don't have to walk the d
 ```
 
 ## Event
+
+Produced by `iobox events save`, the `save_event` MCP tool, and `convert_event_to_markdown` in the SDK.
 
 ```markdown
 ---
@@ -90,6 +92,8 @@ Review Q4 plans and finalise budget allocations.
 The body is the event description. Fields with no value are omitted.
 
 ## File
+
+Produced by `iobox files save` (metadata only), the `save_file` MCP tool (metadata and extracted text), and `convert_file_to_markdown` in the SDK.
 
 ```markdown
 ---

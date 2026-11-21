@@ -19,7 +19,7 @@ All provider types and the workspace compositor are implemented and tested (Goog
 - `GmailProvider`, `OutlookProvider` — email, read + write
 - `GoogleCalendarProvider`, `OutlookCalendarProvider` — calendar, read + write
 - `GoogleDriveProvider`, `OneDriveProvider` — files, read + write
-- `Workspace` compositor — fans out cross-type search; `space` CLI command group
+- `Workspace` compositor — fans out cross-type search; resolves one account ("slot") for single-item operations; every CLI command and MCP tool goes through it (there is no single-account mode)
 - `processing/` package — Markdown conversion, Claude summarization, semantic embedding + search
 - Full MCP server with workspace-aware tools; CI/CD; PyPI packaging
 
@@ -37,12 +37,9 @@ Iobox uses an abstract provider layer so multiple backends share a single CLI an
 - **`GmailProvider`** — Google Gmail API (`src/iobox/providers/google/email.py`). Default provider.
 - **`OutlookProvider`** — Microsoft 365 / Exchange Online via the `O365` library (`src/iobox/providers/o365/email.py`).
 
-### Selecting a provider
+### Accounts, slots and modes
 
-```bash
-iobox --provider outlook search -q "from:boss@example.com"
-export IOBOX_PROVIDER=outlook
-```
+Accounts are added to a workspace (`iobox space add google|o365 ACCOUNT --email --calendar --drive`); `Workspace.from_config` turns each into provider *slots* named after the account (`tim-gmail`, `tim-gmail-cal`, `tim-gmail-drive`). CLI `--provider SLOT` / MCP `provider=` picks one. Each account has a mode (`readonly|standard|dangerous`) that sets its OAuth scopes and caps what may be done with it; the global `--mode`/`IOBOX_MODE` is a second ceiling.
 
 ### Outlook setup
 
@@ -65,11 +62,11 @@ src/iobox/providers/
   base.py                # Provider ABCs: EmailProvider, CalendarProvider, FileProvider
                          # Type hierarchy: Resource, Email, Event, File, AttendeeInfo
                          # Query types: EmailQuery, EventQuery, FileQuery
-  __init__.py            # get_provider() factory + type re-exports
+  __init__.py            # type + ABC re-exports (no factory: Workspace.from_config builds providers)
 
   google/
     __init__.py
-    auth.py              # GoogleAuth — one token per (account, scope-tier), legacy migration
+    auth.py              # GoogleAuth — one token per (account, scope-tier)
     email.py             # GmailProvider
     calendar.py          # GoogleCalendarProvider
     files.py             # GoogleDriveProvider
@@ -79,7 +76,7 @@ src/iobox/providers/
 
   o365/
     __init__.py
-    auth.py              # MicrosoftAuth + get_outlook_account — one token per (account, scopes)
+    auth.py              # MicrosoftAuth — one token per (account, tier); migrates pre-tier tokens
     email.py             # OutlookProvider — Microsoft Graph via O365 library; ImmutableId
     calendar.py          # OutlookCalendarProvider
     files.py             # OneDriveProvider
@@ -87,25 +84,26 @@ src/iobox/providers/
 
 ### Workspace layer
 
-- **`src/iobox/workspace.py`**: `Workspace` compositor — fans out search across provider slots; `ProviderSlot`, `WorkspaceSession`
-- **`src/iobox/space_config.py`**: Space config schema and I/O — `SpaceConfig`, `ServiceEntry`; `load_space()`, `save_space()`, `list_spaces()`, `get_active_space()`, `set_active_space()`. Space configs live at `~/.iobox/workspaces/NAME.toml`.
+- **`src/iobox/workspace.py`**: `Workspace` compositor — fan-out (`search_emails`, `search_trash`, `list_events`, `list_files`, `search`), slot resolution (`slot(kind, name)` refuses to guess between several), `ProviderSlot` (with `mode`, `require_mode()`), `load_workspace()`, typed errors (`NoWorkspaceError`, `WorkspaceLoadError`, `SlotError`, `SlotModeError`), and the shared email actions `apply_label_actions()` / `run_batch()`
+- **`src/iobox/space_config.py`**: Space config schema, I/O and paths — `IOBOX_HOME` (env override), `google_client_secrets_file()`, `token_file_for()`/`token_files_for()`, `SpaceConfig`, `ServiceEntry`; `load_space()`, `save_space()`, `list_spaces()`, `get_active_space()`, `set_active_space()`. Space configs live at `$IOBOX_HOME/workspaces/NAME.toml`.
 
 ### Processing modules
 
 - **`src/iobox/processing/markdown.py`**: Unified resource→Markdown converter for Event, File, and Email types (`convert_event_to_markdown`, `convert_file_to_markdown`)
 - **`src/iobox/processing/markdown_converter.py`**: Email-specific Markdown conversion — HTML→Markdown, YAML frontmatter, thread formatting (`convert_email_to_markdown`, `convert_thread_to_markdown`)
 - **`src/iobox/processing/file_manager.py`**: Save resources to disk, dedup, attachment handling, `SyncState`
+- **`src/iobox/processing/batch_save.py`**: `save_emails_matching()` — query → save across slots with dedup and sync; shared by `iobox email save -q` and MCP `save_emails_by_query`
 - **`src/iobox/processing/summarize.py`**: Claude-powered resource summarization (`pip install 'iobox[ai]'`)
 - **`src/iobox/processing/embed.py`**: Embedding backends (OpenAI, Voyage, local) + `ResourceIndex` (sqlite-vec) + `embed_resources()` + `semantic_search()` (`pip install 'iobox[semantic]'`)
 
 ### Shared modules
 
-- **`src/iobox/cli.py`**: Typer CLI — all commands route through provider interface; includes `space`, `events`, `files`, and `workspace` command groups
+- **`src/iobox/cli/`**: Typer CLI package — `__init__.py` (root app, global `--space/--mode`, `version`, cross-type `search`), `_common.py` (mode gating, workspace/slot resolution, shared options), `_space.py`, `_email.py`, `_events.py`, `_files.py`
 - **`src/iobox/__main__.py`**: Package entry point — `python -m iobox` delegates to `cli.app()`
-- **`src/iobox/modes.py`**: Access mode definitions (readonly/standard/dangerous); `get_google_scopes()` (`get_microsoft_scopes()` lives in `providers/o365/auth.py`)
-- **`src/iobox/accounts.py`**: Active account name for token namespacing
-- **`src/iobox/utils.py`**: Filename generation and text slugifying (`create_markdown_filename`, `slugify_text`)
-- **`src/iobox/mcp_server.py`**: FastMCP server exposing iobox tools (workspace-aware)
+- **`src/iobox/modes.py`**: Access modes; CLI command and MCP tool tiers (`CLI_COMMANDS_BY_MODE`, `MCP_TOOLS_BY_MODE`); `required_mode()`, `mode_allows()`, `tier_for_mode()`, `get_google_scopes()` (`get_microsoft_scopes()` lives in `providers/o365/auth.py`)
+- **`src/iobox/auth_policy.py`**: Whether this process may open a browser for sign-in (only `space add`/`space login` may)
+- **`src/iobox/utils.py`**: Filenames, slugs, date parsing (`parse_date_range`, `parse_ymd`)
+- **`src/iobox/mcp_server/`**: FastMCP server package — `_core.py` (registry, error wrapping, workspace/slot resolution), `_paths.py` (`IOBOX_MCP_ROOT` confinement), `_email_tools.py`, `_calendar_files_tools.py`, `_workspace_tools.py`
 
 ### Key Dependencies
 
@@ -140,100 +138,88 @@ pip install -e .
 
 ## Authentication
 
-### Gmail / Google APIs
+All state lives under `IOBOX_HOME` (default `~/.iobox`). Only `iobox space add` and `iobox space login` run an interactive sign-in, and they check that the account that signed in is the one requested. Every other CLI command and the MCP server use saved tokens and report "run `iobox space login`" when one is missing or rejected.
 
-1. Create a Google Cloud project with Gmail API enabled
-2. Download OAuth credentials as `credentials.json` in project root (or `CREDENTIALS_DIR`)
-3. First run triggers OAuth flow; subsequent runs use cached tokens
+### Google
 
-Tokens stored per account and per scope tier at `$CREDENTIALS_DIR/tokens/{account}/`:
-- `token_readonly.json` — gmail.readonly scope
-- `token_standard.json` — gmail.modify + gmail.compose scopes
+1. Create a Google Cloud project with the Gmail, Calendar and Drive APIs enabled
+2. Download a *Desktop app* OAuth client as `$IOBOX_HOME/credentials.json` (or set `IOBOX_GOOGLE_CLIENT_SECRETS`)
+3. `iobox space add google ACCOUNT --email ...` signs in
 
-Switching `--mode readonly` ↔ `--mode standard` never destroys an existing token. A broader token is accepted in readonly mode. Legacy `token.json` files are auto-migrated on first run.
-
-If `GMAIL_TOKEN_FILE` is set to a non-default value, the legacy single-file behavior is used instead.
+Tokens: `$IOBOX_HOME/tokens/{account}/token_{readonly|standard}.json` (dangerous reuses standard). A readonly session accepts a broader standard token. `GoogleAuth` refreshes with the client secret from the current client file when it is for the same client, and keeps the token (raising a clear error) if Google rejects the client itself.
 
 ### Microsoft 365 / Outlook
 
-Set `OUTLOOK_CLIENT_ID` and optionally `OUTLOOK_TENANT_ID` (defaults to `"common"`). Token stored at `~/.iobox/tokens/{account}/microsoft_token_{readonly|standard}.txt` (one per tier; a readonly session never reuses a write token) (namespaced by account email). Legacy `o365_token.txt` files are auto-migrated on first use.
+Set `OUTLOOK_CLIENT_ID` and optionally `OUTLOOK_TENANT_ID` (defaults to `"common"`). Tokens: `$IOBOX_HOME/tokens/{account}/microsoft_token_{readonly|standard}.txt` (one per tier; a readonly session never reuses a write token). Pre-tier `microsoft_token.txt` / `o365_token.txt` files migrate to the standard tier on first use.
 
 ## Key Invariants
 
 Knowing these prevents subtle bugs when working across providers or converters:
 
-- **`EmailData["from_"]` vs `"from"`** — Providers store the sender under `from_` (underscore) to avoid the Python keyword `from`. However `markdown_converter.py` and `file_manager.py` expect `from` (no underscore). The `_email_data_to_dict()` helper in `cli.py` (≈ line 48–58) bridges this — do not change the key in `EmailData` or provider return values.
+- **`EmailData["from_"]` vs `"from"`** — Providers store the sender under `from_` (underscore) to avoid the Python keyword `from`. However `markdown_converter.py` and `file_manager.py` expect `from` (no underscore). `processing.markdown_converter.email_data_to_dict()` bridges this — do not change the key in `EmailData` or provider return values.
 - **Outlook and Gmail both search all mail** — `OutlookProvider` queries `/me/messages` (every folder). Like Gmail, Deleted Items and Junk are excluded unless `include_spam_trash=True`.
 - **Outlook message IDs use ImmutableId** — Stable across folder moves. Set via `Prefer: IdType="ImmutableId"` header on all Graph requests.
 - **Write ops return `{"message_id": ..., "status": ...}` — not `"id"`** — All provider write methods return a dict with `message_id` as the ID key. CLI code must read `result.get("message_id", ...)`.
-- **Access modes gate subcommands, not just top-level commands** — `modes.py` lists qualified CLI names (`"events delete"`) and MCP tool names per mode; anything that sends mail (`send`, `forward`, `draft-send`, `send_gmail_draft`) is `dangerous`. Add new write commands/tools to the right set.
+- **Access modes gate subcommands and accounts** — `modes.py` lists qualified CLI names (`"email draft send"`, `"events delete"`) and MCP tool names per mode; the same tables give the mode an account (slot) needs. Anything that sends mail or deletes (`email send/forward/trash`, `email draft send`, `send_draft`, `delete_file` …) is `dangerous`. Add new write commands/tools to the right set — `test_every_tool_is_in_a_mode_table_and_vice_versa` enforces it for MCP.
+- **Never guess an account** — single-item operations go through `Workspace.slot()`, which errors when several slots match; batch operations act through each result's `"slot"` (`run_batch`).
 - **Partial failure in Workspace fan-out must not propagate as exceptions** — `Workspace.search()` and `list_events()`/`list_files()` catch per-slot exceptions, log them, and continue. Never let one provider bring down the whole query.
 
 ## Configuration
 
-Environment variables (`.env` or shell):
+Environment variables (`.env` in the working directory, or shell):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `IOBOX_PROVIDER` | `gmail` | Active provider (`gmail` or `outlook`) |
-| `IOBOX_MODE` | `standard` | Access mode: `readonly`, `standard`, `dangerous` |
-| `IOBOX_ACCOUNT` | `default` | Account profile name for token namespacing |
-| `CREDENTIALS_DIR` | cwd | Directory for credential and token files |
-| `GOOGLE_APPLICATION_CREDENTIALS` | `credentials.json` | Path to Google OAuth credentials |
-| `GMAIL_TOKEN_FILE` | `token.json` | Override token path (disables multi-profile) |
+| `IOBOX_HOME` | `~/.iobox` | Workspaces, tokens, indexes, Google client file |
+| `IOBOX_GOOGLE_CLIENT_SECRETS` | `$IOBOX_HOME/credentials.json` | Google OAuth client file |
+| `IOBOX_MODE` | `standard` | Highest access mode: `readonly`, `standard`, `dangerous` |
 | `OUTLOOK_CLIENT_ID` | — | Azure app client ID (required for Outlook) |
+| `OUTLOOK_CLIENT_SECRET` | — | Azure client secret (optional) |
 | `OUTLOOK_TENANT_ID` | `common` | Azure tenant ID |
-| `IOBOX_MCP_ROOT` | `~/iobox` | Only directory MCP tools may read from or write to (`~/.iobox` is always refused) |
+| `IOBOX_MCP_ROOT` | `~/iobox` | Only directory MCP tools may read from or write to (`IOBOX_HOME` is always refused) |
+
+For live testing against real accounts use a separate home, e.g. `IOBOX_HOME=~/kimchi.iobox`.
 
 ## CLI Commands
 
 ```bash
-# Workspace / Space management
+# Workspaces and accounts (always allowed)
 iobox space create personal
-iobox space add google you@gmail.com --email --calendar --drive --read
-iobox space add o365 corp@company.com --email --calendar
-iobox space list
-iobox space status
-iobox space use NAME
-iobox space login N|SLUG   # re-auth a service session
-iobox space logout N|SLUG  # revoke token
+iobox space add google you@gmail.com --email --calendar --drive --mode standard
+iobox space add o365 corp@company.com --email --calendar --read
+iobox space list | status | use NAME
+iobox space mode N|SLUG dangerous
+iobox space login N|SLUG     # the only commands that open a browser
+iobox space logout N|SLUG
+iobox space remove N|SLUG
 
-# Email (legacy top-level)
-iobox search -q "from:newsletter@example.com" -m 20 -d 3
-iobox save --message-id MESSAGE_ID -o ./output
-iobox save -q "label:important" --max 50 -d 14 -o ./emails
-iobox send --to recipient@example.com --subject "Hello" --body "Message"
-iobox forward --message-id MESSAGE_ID --to recipient@example.com
+# Global options: --space/-w NAME, --mode readonly|standard|dangerous; --provider SLOT per command
+iobox search "Q4 planning" --types email,event,file
 
-# Drafts
-iobox draft-create --to recipient@example.com -s "Subject" -b "Body"
-iobox draft-list --max 10
-iobox draft-send --draft-id DRAFT_ID
-iobox draft-delete --draft-id DRAFT_ID
-
-# Label / Trash
-iobox label --message-id MSG_ID --star
-iobox label -q "from:x@y.com" --archive
-iobox trash --message-id MSG_ID
+# Email
+iobox email search "from:newsletter@example.com" -n 20 -d 3 [--verbose]
+iobox email get MESSAGE_ID
+iobox email save MESSAGE_ID -o ./output
+iobox email save -q "label:important" -n 50 -d 14 -o ./emails [--sync] [--attachments]
+iobox email save --thread THREAD_ID -o ./output
+iobox email send --to a@b.com -s "Hello" -b "Message"
+iobox email forward MESSAGE_ID --to a@b.com
+iobox email label MESSAGE_ID --star | -q QUERY --archive -y
+iobox email trash MESSAGE_ID | untrash MESSAGE_ID
+iobox email draft create|list|send DRAFT_ID|delete DRAFT_ID
 
 # Calendar
-iobox events list --after 2026-01-01 --before 2026-03-31
-iobox events get EVENT_ID
-iobox events save EVENT_ID -o ./output
+iobox events list --after 2026-01-01 --before 2026-03-31 [-q TEXT]
+iobox events get|save|delete EVENT_ID
 iobox events create --title "Standup" --start "2026-04-01T09:00" --end "2026-04-01T09:30"
-iobox events delete EVENT_ID
 iobox events rsvp EVENT_ID --response accepted
 
 # Files
-iobox files list --query "Q4 report" --provider you-gmail-drive
-iobox files get FILE_ID
-iobox files save FILE_ID -o ./output
+iobox files list "Q4 report" --provider you-gmail-drive
+iobox files get|save|delete FILE_ID
 iobox files upload ./report.pdf --parent-id FOLDER_ID
-iobox files delete FILE_ID
 iobox files mkdir "New Folder"
 
-# Utility
-iobox auth-status
 iobox version
 ```
 
@@ -241,15 +227,16 @@ iobox version
 
 - **Unit tests**: Mock provider/API responses with `pytest-mock` (`tests/unit/`)
 - **Integration tests**: End-to-end workflow testing (`tests/integration/`)
-- **Live tests**: CLI scenarios against a real Gmail account (`tests/live/`)
+- **Live tests**: CLI scenarios against one real email account of a workspace (`tests/live/`)
+- **Isolation**: `tests/conftest.py` points `HOME` and every `IOBOX_HOME` path at a temp dir for each test and fails the run if the real `~/.iobox` changes
 - **Coverage**: HTML reports in `htmlcov/` via `pyproject.toml` config
 - **Fixtures**: Centralized mock responses in `tests/fixtures/mock_responses.py` and `tests/fixtures/mock_outlook_responses.py`
 - **Test grouping**: Prefer `class Test<Feature>` within test files — see `tests/unit/test_outlook_provider.py` as the canonical style
 
 ```bash
-# Live tests (requires authenticated Gmail)
-python tests/live/run_tests.py
-python tests/live/cleanup.py  # clean up test emails after a run
+# Live tests (the slot must be signed in; sending needs it in dangerous mode)
+IOBOX_HOME=~/kimchi.iobox IOBOX_LIVE_SLOT=tim.ainge-gmail python tests/live/run_tests.py [--read-only]
+IOBOX_HOME=~/kimchi.iobox IOBOX_LIVE_SLOT=tim.ainge-gmail python tests/live/cleanup.py
 ```
 
 For Outlook live testing guidance (what mocks can't verify, M365 dev sandbox setup): see the Version Policy section above and set up an M365 dev sandbox.

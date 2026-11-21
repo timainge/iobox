@@ -34,7 +34,9 @@ export OUTLOOK_CLIENT_ID=<application client ID>
 export OUTLOOK_TENANT_ID=<tenant ID>    # or "common" (default)
 ```
 
-Put these in a `.env` file or your shell profile so the CLI and MCP server both see them. For the MCP server, add them to the server's `env` block — see [MCP configuration](../mcp/configuration.md).
+If your app registration is a confidential client (it has a client secret), also set `OUTLOOK_CLIENT_SECRET`; without it iobox uses the public-client flow.
+
+Put these in your shell profile, or in a `.env` file in the directory you run `iobox` from (the CLI and MCP server load it on start-up). For the MCP server, add them to the server's `env` block — see [MCP configuration](../mcp/configuration.md).
 
 ## 4. Add the account to a workspace
 
@@ -43,7 +45,9 @@ iobox space add o365 you@company.com --email --calendar --read
 iobox space status
 ```
 
-A browser sign-in opens. The token is stored at `~/.iobox/tokens/you@company.com/microsoft_token_readonly.txt` (`microsoft_token_standard.txt` for read-write sessions).
+A browser sign-in opens. The token is stored at `~/.iobox/tokens/you@company.com/microsoft_token_readonly.txt` (`microsoft_token_standard.txt` for `standard` and `dangerous` accounts).
+
+`--mode standard` (the default) or `--mode dangerous` requests the read-write permissions instead; change it later with `iobox space mode N MODE` and sign in again with `iobox space login N` when asked. Sending mail needs a `dangerous` account — see [access modes](concepts.md#access-modes).
 
 !!! note
     `--drive` is not yet accepted for `o365` sessions in `space add`, even though the `OneDriveProvider` exists and can be used from the [SDK](../sdk/providers.md).

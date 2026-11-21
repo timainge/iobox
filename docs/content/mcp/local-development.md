@@ -82,4 +82,4 @@ Code changes are picked up on Claude Desktop **process restart only** (Cmd-Q + r
 tail -n 20 -f ~/Library/Logs/Claude/mcp-server-iobox.log
 ```
 
-A quick way to confirm the server is on local code: add a temporary `print("LOCAL DEV BUILD", file=sys.stderr)` to `main()` in `src/iobox/mcp_server.py` — it'll appear in the log on next launch.
+A quick way to confirm the server is on local code: add a temporary `print("LOCAL DEV BUILD", file=sys.stderr)` to `main()` in `src/iobox/mcp_server/__init__.py` — it'll appear in the log on next launch.

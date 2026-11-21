@@ -18,7 +18,7 @@ class Resource(TypedDict):
     slot: str             # optional — Workspace slot the resource came from
 ```
 
-`slot` is only set on results from `Workspace` queries. Pass it to `Workspace.get_email_provider(slot)` / `get_calendar_provider(slot)` / `get_file_provider(slot)` to fetch or change the item on the account it came from.
+`slot` is only set on results from `Workspace` queries. Pass it to `Workspace.slot(kind, slot)` (or `get_email_provider(slot)` / `get_calendar_provider(slot)` / `get_file_provider(slot)`) to fetch or change the item on the account it came from.
 
 ### Event
 
@@ -84,7 +84,7 @@ class Email(Resource):
 `AttachmentInfo` has `id`, `filename`, `mime_type`, `size`, plus optional `inline` (signature logos, `cid:` images) and `content_id`.
 
 !!! warning "`from_` vs `from`"
-    Providers return the sender as `from_`. The email Markdown converter and file manager expect `from`. Rename the key before passing `EmailData` to them — see [Processing](processing.md#email).
+    Providers return the sender as `from_`. The email Markdown converter and file manager expect `from`. Convert with `iobox.processing.markdown_converter.email_data_to_dict()` before passing `EmailData` to them — see [Processing](processing.md#email).
 
 ## Queries
 

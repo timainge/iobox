@@ -1,5 +1,75 @@
 # Changelog
 
+## Unreleased (0.8.0)
+
+Workspace-only. The single-account mode (`CREDENTIALS_DIR` / `IOBOX_ACCOUNT` / `IOBOX_PROVIDER`, top-level email commands, MCP fallback to one Gmail account) is gone: every CLI command and MCP tool acts on a workspace, and all state lives in one place. See `docs/content/reference/migrating-0.8.md`.
+
+**Breaking — CLI**
+
+| 0.7 | 0.8 |
+|---|---|
+| `iobox search -q Q` | `iobox email search Q` (top-level `iobox search Q` now searches email, events and files) |
+| `iobox save --message-id ID` / `--thread-id T` / `-q Q` | `iobox email save ID` / `--thread T` / `-q Q` |
+| `iobox send`, `iobox forward --message-id ID` | `iobox email send`, `iobox email forward ID` |
+| `iobox draft-create/-list/-send/-delete --draft-id D` | `iobox email draft create/list/send D/delete D` |
+| `iobox label --message-id ID …` | `iobox email label ID …` |
+| `iobox trash --message-id ID [--untrash]` | `iobox email trash ID` / `iobox email untrash ID` |
+| `iobox auth-status` | `iobox space status` |
+| `iobox workspace use/status` | `iobox space use/status` (`-w` is now global: `iobox -w NAME …`) |
+| global `--provider gmail|outlook`, `--account` | removed; pick an account with `--provider SLOT` |
+| `files list --query Q` | `files list Q` |
+| `-m/--max-results`, `--max` | `-n/--max` |
+| `-s/--start-date`, `-e/--end-date` | `--after`, `--before` (inclusive) |
+| `-o/--output-dir` | `-o/--output` |
+| `--download-attachments`, `--html-preferred` | `--attachments`, `--plain` |
+| `files delete` (standard) | `files delete` needs `dangerous`; `email untrash` needs only `standard` |
+
+- Single-item commands no longer silently use the first account: with several accounts of a kind they ask for `--provider`. Batch commands (`-q`) search every account and act on each message through its own account. Batch label/trash/forward ask for confirmation unless `-y`.
+- Each account has a mode (`space add --mode readonly|standard|dangerous`, changed with the new `iobox space mode`); an operation needs both the global `--mode` and the account's mode. Accounts added as `standard` must be switched with `iobox space mode N dangerous` before sending mail.
+- Only `iobox space add` / `iobox space login` open a browser to sign in (and they check the account that signed in is the one requested). Other commands report "run `iobox space login`" instead of starting a consent flow mid-command.
+
+**Breaking — MCP tools**
+
+| 0.7 | 0.8 |
+|---|---|
+| `search_gmail` | `search_emails` |
+| `list_gmail_drafts`, `create_gmail_draft`, `send_gmail_draft`, `delete_gmail_draft` | `list_drafts`, `create_draft`, `send_draft`, `delete_draft` |
+| `forward_gmail`, `batch_forward_gmail` | `forward_email`, `batch_forward_emails` |
+| `trash_gmail`, `untrash_gmail`, `batch_trash_gmail` | `trash_email`, `untrash_email`, `batch_trash_emails` |
+| `batch_modify_gmail_labels` | `batch_modify_labels` |
+| `check_auth`, `workspace_auth_status` | `auth_status(workspace=None, live=False)` |
+| `get_active_workspace` | `list_workspaces` (returns `active`) |
+
+- No workspace is an error (no fallback to a single Gmail account). Single-item tools need `provider=` when several accounts of that kind exist; batch tools fan out across accounts; all batch tools take `start_date`/`end_date`; `end_date` is inclusive everywhere.
+- `delete_file` is `dangerous`; `untrash_email` is `standard`. Account modes apply as in the CLI.
+- Every tool returns failures as `{"error": ...}` (some used to raise). `get_email(prefer_html=…)` is removed (use `body=`). `list_provider_slots` entries are `{name, mode, provider_class}`.
+
+**Breaking — configuration and SDK**
+
+| Removed | Use instead |
+|---|---|
+| `CREDENTIALS_DIR` | `IOBOX_HOME` (default `~/.iobox`) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | `IOBOX_GOOGLE_CLIENT_SECRETS` (default `$IOBOX_HOME/credentials.json`) — the old name is Google's variable for service-account keys |
+| `IOBOX_ACCOUNT`, `IOBOX_PROVIDER`, `GMAIL_TOKEN_FILE` | accounts in a workspace (`iobox space add`) |
+
+- `iobox.providers.get_provider` and `iobox.accounts` are removed; providers require `auth=` (`GmailProvider(auth)`, `OutlookCalendarProvider(auth, mode)`, …); `GoogleAuth`/`MicrosoftAuth` require an account. Use `iobox.workspace.load_workspace()` / `Workspace.from_config()`.
+- Removed legacy auth helpers: `get_gmail_service`, `check_auth_status`, `get_gmail_profile`, `get_outlook_account`, `check_outlook_auth_status`, the `token.json` migration and `modes.SCOPES_BY_MODE`.
+- `download_email_attachments(email_data, output_dir, download_fn, …)` requires `download_fn`.
+- Library modules no longer call `load_dotenv()` on import; the CLI and MCP server load `.env` from the working directory.
+
+**Moving from a 0.7 single-account setup**
+1. Move `credentials.json` into `~/.iobox/` (or set `IOBOX_GOOGLE_CLIENT_SECRETS`).
+2. `iobox space create personal` then `iobox space add google you@gmail.com --email [--calendar --drive]` (signs in again; old `tokens/default/` files aren't reused).
+3. Replace commands and env vars using the tables above.
+
+**Fixes**
+- A rotated Google client secret no longer destroys saved tokens: refresh uses the secret from the current client file, and a rejected client keeps the token with a clear error.
+- Running a command could open several browser sign-ins at once (one per account) and save a token under the wrong account name.
+- `email draft list` crashed on Gmail (draft summaries lacked `message_id`).
+- Batch untrash on Outlook matched messages in every folder and moved them all to the Inbox; `EmailQuery.in_trash` now limits it to Deleted Items (Gmail: `in:trash`).
+- `email save --thread` / `email get` print provider errors instead of a traceback; `events list` / `files list` print item IDs; `email search --verbose` prints thread IDs.
+- Tests never touch the real `~/.iobox` (an autouse fixture isolates `HOME`; a session check fails the run otherwise).
+
 ## 0.7.0
 
 The hardening release. A full code review (six parallel reviewers, ~75 findings plus follow-ups) and fixes across every layer — security, data correctness, sync, workspaces, and a rewrite of the Microsoft 365 providers against the real python-o365 API. The docs site was reorganised into Get Started / MCP / CLI / SDK / Reference. The issue register is in `.dev/issues.md`.

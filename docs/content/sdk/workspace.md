@@ -7,14 +7,16 @@
 From a saved config (the usual way):
 
 ```python
-from iobox.space_config import get_active_space, load_space, list_spaces
-from iobox.workspace import Workspace
+from iobox.space_config import list_spaces
+from iobox.workspace import load_workspace
 
 print(list_spaces())                       # ['personal', 'work']
-ws = Workspace.from_config(load_space("work"))
+ws = load_workspace("work")                # or load_workspace() for the active one
 ```
 
-`from_config(config, credentials_dir=None)` reads tokens from `~/.iobox` unless you pass another directory.
+`load_workspace(name=None)` raises `NoWorkspaceError` when no name is given and no workspace is active, and `WorkspaceLoadError` when the workspace is missing or its config is invalid.
+
+If you already have a `SpaceConfig`, `Workspace.from_config(config, credentials_dir=None)` builds the workspace from it. Both read tokens from `~/.iobox` (or `$IOBOX_HOME`) unless you pass another directory.
 
 Or build one by hand from provider instances:
 
@@ -28,15 +30,20 @@ from iobox.workspace import ProviderSlot, Workspace
 auth = GoogleAuth(
     account="you@gmail.com",
     scopes=get_google_scopes(["email", "calendar"], "readonly"),
-    credentials_dir="/Users/you/.iobox",
     tier="readonly",
 )
 ws = Workspace(
     name="adhoc",
-    email_providers=[ProviderSlot("you-gmail", GmailProvider(auth=auth), tags=["personal"])],
-    calendar_providers=[ProviderSlot("you-gmail-cal", GoogleCalendarProvider(auth=auth), tags=["personal"])],
+    email_providers=[
+        ProviderSlot("you-gmail", GmailProvider(auth=auth), tags=["personal"], mode="readonly"),
+    ],
+    calendar_providers=[
+        ProviderSlot("you-gmail-cal", GoogleCalendarProvider(auth=auth), tags=["personal"], mode="readonly"),
+    ],
 )
 ```
+
+A `ProviderSlot` has a `name`, a `provider`, optional `tags`, and a `mode` (the account's access mode, default `"standard"`).
 
 ## Querying
 
@@ -76,12 +83,14 @@ Every result carries a `"slot"` key. Use it for follow-up calls so they go to th
 
 ```python
 for msg in ws.search_emails(EmailQuery(text="invoice")):
-    provider = ws.get_email_provider(msg["slot"])
+    provider = ws.slot("email", msg["slot"]).provider
     full = provider.get_email_content(msg["message_id"])
 
 ev = ws.list_events(EventQuery(after="2026-11-01"))[0]
 ws.get_calendar_provider(ev["slot"]).get_event(ev["id"])
 ```
+
+`ws.slot(kind, name=None)` returns the `ProviderSlot` for `kind` (`"email"`, `"calendar"` or `"file"`). With `name` it returns that slot; without it, the only slot of that kind. It raises `SlotError` if there are none, if `name` is unknown, or if `name` is omitted and there are several — single-item operations never guess. `get_email_provider(name=None)`, `get_calendar_provider(…)` and `get_file_provider(…)` are shortcuts for `ws.slot(kind, name).provider`, with the same rules. `ws.slots(kind)` lists every slot of a kind.
 
 See [Types](types.md) for the query and result fields.
 
@@ -108,17 +117,30 @@ If you need all-or-nothing behaviour, check `ws.last_errors` after each call and
 
 ## Writes
 
-The workspace is read-oriented. For writes, get the provider for a specific slot and call it directly:
+The workspace is read-oriented. For writes, get the slot for the account and call its provider directly. Check the account's mode first, the same way the CLI and MCP server do:
 
 ```python
-gmail = ws.get_email_provider("you-gmail")
-gmail.create_draft(to="alice@example.com", subject="Notes", body="Attached.")
+slot = ws.slot("email", "you-gmail")
+slot.require_mode("standard", "create a draft")      # raises SlotModeError if the account is readonly
+slot.provider.create_draft(to="alice@example.com", subject="Notes", body="Attached.")
 
-cal = ws.get_calendar_provider("you-gmail-cal")
-cal.create_event(title="Review", start="2026-11-03T10:00:00", end="2026-11-03T10:30:00")
+cal = ws.slot("calendar", "you-gmail-cal")
+cal.require_mode("standard", "create an event")
+cal.provider.create_event(title="Review", start="2026-11-03T10:00:00", end="2026-11-03T10:30:00")
 ```
 
-Writes fail if the slot's account was added with `--read`.
+`ProviderSlot.mode` is the account's mode from the space config (`readonly`, `standard` or `dangerous`). Providers themselves only distinguish read from write: a `readonly` account's token can't write at all, but nothing stops a `standard` account's provider from sending mail or deleting unless you call `require_mode("dangerous", …)` first. The lowest mode each operation needs is in `iobox.modes` (`CLI_COMMANDS_BY_MODE`, `MCP_TOOLS_BY_MODE`).
+
+## Errors
+
+All workspace errors subclass `iobox.workspace.WorkspaceError`, itself a `ValueError`, and carry a user-facing message:
+
+| Error | Raised when |
+|---|---|
+| `NoWorkspaceError` | `load_workspace()` with no name and no active workspace |
+| `WorkspaceLoadError` | The workspace is missing or its config is invalid |
+| `SlotError` | `slot()` finds no slot of that kind, an unknown name, or several slots and no name |
+| `SlotModeError` | `ProviderSlot.require_mode()` — the account's mode is too low |
 
 See [Providers](providers.md) for the full write surface.
 

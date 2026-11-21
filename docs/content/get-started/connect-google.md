@@ -20,7 +20,7 @@ mkdir -p ~/.iobox
 mv ~/Downloads/client_secret_*.json ~/.iobox/credentials.json
 ```
 
-Set `GOOGLE_APPLICATION_CREDENTIALS` to use a different path.
+To keep it somewhere else, set `IOBOX_GOOGLE_CLIENT_SECRETS` to its path (in your shell, a `.env` file, or the MCP server's `env`). If you set `IOBOX_HOME`, the default location moves with it (`$IOBOX_HOME/credentials.json`).
 
 !!! note "\"Google hasn't verified this app\""
     Because the Gmail scopes are sensitive, Google shows an unverified-app warning for personal OAuth clients. It's your own app — click **Advanced → Go to *project name*** to continue.
@@ -32,16 +32,30 @@ iobox space create personal
 iobox space add google you@gmail.com --email --calendar --drive --read
 ```
 
-Your browser opens for consent. After you approve, iobox checks that the account you signed in with matches the email you passed — a mismatch is rejected and the token discarded.
+Your browser opens for consent. After you approve, iobox checks that the account you signed in with matches the email you passed — a mismatch is rejected and the token discarded. This is the only time iobox opens a browser; afterwards every command and the MCP server use the saved token.
 
-Choose scopes and mode up front:
+Choose services and a mode up front:
 
-| Flag | Enables | Read-only scope | Read-write scope |
+| Flag | Enables | `readonly` scope | `standard` / `dangerous` scopes |
 |---|---|---|---|
 | `--email` | Gmail | `gmail.readonly` | `gmail.modify`, `gmail.compose` |
 | `--calendar` | Google Calendar | `calendar.readonly` | `calendar` |
 | `--drive` | Google Drive | `drive.readonly` | `drive` |
-| `--read` | Read-only scopes for all of the above | | |
+
+| Mode flag | Allows |
+|---|---|
+| `--read` (same as `--mode readonly`) | Search, read, and save only |
+| `--mode standard` *(default)* | + drafts, labels, untrash, calendar writes, uploads |
+| `--mode dangerous` | + sending mail, forwarding, trashing, deleting events and files |
+
+Change the mode later with `iobox space mode`:
+
+```bash
+iobox space mode you-gmail dangerous   # allow sending from this account
+iobox space mode you-gmail readonly    # lock it down again
+```
+
+Moving between `readonly` and `standard`/`dangerous` needs different scopes, so iobox asks you to run `iobox space login` afterwards. Sending mail also needs `--mode dangerous` (or `IOBOX_MODE=dangerous`) on the command or MCP server — see [access modes](concepts.md#access-modes).
 
 !!! warning "Scopes are fixed per token"
     Google issues a token for a fixed set of scopes, and an existing token is reused as-is. To add a scope later, delete the token and the session, then add it again with the full set of flags:
@@ -59,8 +73,11 @@ iobox space status
 ```
 
 ```
-#  service  account        scopes                 mode      status
-1  google   you@gmail.com  email,calendar,drive   readonly  ✓ authenticated
+Space: personal (active)
+
+#  Account               Slot       Scopes                Mode      Status
+-  --------------------  ---------  --------------------  --------  ---------
+1  google:you@gmail.com  you-gmail  email,calendar,drive  readonly  signed in
 ```
 
 Add more accounts the same way — each gets its own token under `~/.iobox/tokens/ACCOUNT/`.
@@ -69,11 +86,14 @@ Add more accounts the same way — each gets its own token under `~/.iobox/token
 
 | Command | Effect |
 |---|---|
-| `iobox space login N` | Re-run OAuth for session `N` (by number or slug) |
-| `iobox space logout N` | Revoke and delete the token, keep the config |
-| `iobox space remove N` | Remove the session from the workspace |
+| `iobox space login N` | Sign in again to account `N` (by number, id, or slug) |
+| `iobox space logout N` | Delete the saved token, keep the account in the workspace |
+| `iobox space mode N MODE` | Change what iobox may do with the account |
+| `iobox space remove N` | Remove the account from the workspace |
 
-Read-only and read-write tokens are stored separately (`token_readonly.json`, `token_standard.json`), so switching modes never destroys an existing token. A broader token is accepted in read-only mode.
+Read-only and read-write tokens are stored separately (`token_readonly.json`, `token_standard.json`), so switching modes never destroys an existing token. A broader token is accepted for a `readonly` account. `standard` and `dangerous` share `token_standard.json`.
+
+If a token expires or is revoked, commands fail with a message to run `iobox space login N`.
 
 ## Alternatives not supported
 

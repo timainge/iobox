@@ -33,9 +33,9 @@ Iobox covers the full read + write surface for email, calendar, and files across
 
 ### Workspace layer
 
-- **Named workspaces** — configure multiple accounts in a `~/.iobox/workspaces/NAME.toml` file
-- **Fan-out queries** — one search command queries all registered providers simultaneously; partial failures are logged and skipped
-- **`iobox space`** command group — create, add, list, status, use, login, logout
+- **Named workspaces** — accounts live in `~/.iobox/workspaces/NAME.toml` (`IOBOX_HOME` moves the whole home)
+- **Fan-out queries** — list and search commands query every account at once; each result says which account (slot) it came from, and a failing account is reported without stopping the rest
+- **`iobox space`** command group — create, list, use, status, add, mode, login, logout, remove
 
 ### Processing layer
 
@@ -47,8 +47,10 @@ Iobox covers the full read + write surface for email, calendar, and files across
 ### Access modes
 
 - **readonly** — search and retrieve only; no writes
-- **standard** — adds draft creation, labels, calendar and file writes
-- **dangerous** — adds send, forward, and trash
+- **standard** — adds drafts, labels, untrash, calendar and file writes
+- **dangerous** — adds sending mail (including drafts), forwarding, and deleting (trash, events, files)
+
+Each account has its own mode, and the global `--mode` / `IOBOX_MODE` sets a ceiling: an operation runs only when both allow it.
 
 ### MCP server
 
@@ -79,31 +81,26 @@ uv sync
 
 ## Quick Start
 
-### Gmail setup
+### Google setup
 
-1. Create a Google Cloud project with **Gmail API**, **Google Calendar API**, and **Google Drive API** enabled
-2. Download OAuth credentials (Desktop app type) as `credentials.json` in the project root
-3. Run your first command — a browser window opens for OAuth consent:
+1. Create a Google Cloud project with the **Gmail**, **Google Calendar** and **Google Drive** APIs enabled.
+2. Create an OAuth client of type *Desktop app*, download its JSON and save it as `~/.iobox/credentials.json` (or point `IOBOX_GOOGLE_CLIENT_SECRETS` at it).
+3. Create a workspace and add an account — a browser window opens for consent:
 
 ```bash
-iobox search -q "from:boss@example.com" -d 7
+iobox space create personal
+iobox space add google you@gmail.com --email --calendar --drive
+iobox space status
 ```
 
-### Workspace setup (multi-account)
+Then search and save across every account in the workspace:
 
 ```bash
-# Create a workspace
-iobox space create personal
-
-# Add Gmail with messages, calendar, and drive access
-iobox space add google you@gmail.com --email --calendar --drive --read
-
-# Check status
-iobox space status
-
-# Search across all resource types
+iobox email search "from:boss@example.com" -d 7
+iobox email save -q "label:important" -n 50 -d 14 -o ./emails
 iobox events list --after 2026-01-01
-iobox files list --query "Q4 report"
+iobox files list "Q4 report"
+iobox search "Q4 planning"            # email, events and files at once
 ```
 
 ### Outlook / Microsoft 365 setup
@@ -137,110 +134,74 @@ Add to your Claude Desktop config (`~/Library/Application Support/Claude/claude_
 }
 ```
 
+The server uses the active workspace and never opens a browser: run `iobox space login N` in a terminal when an account needs signing in.
+
 ## CLI Reference
 
-### Email commands
+Global options: `--space/-w NAME` (default: the active workspace), `--mode readonly|standard|dangerous`.
+When a workspace has several accounts of a kind, single-item commands need `--provider SLOT`
+(slot names are listed by `iobox space status`; calendar slots end in `-cal`, drive slots in `-drive`).
+
+### Email
 
 ```bash
-# Search
-iobox search -q "from:newsletter@example.com" -d 3
+iobox email search "from:newsletter@example.com" -d 3 [--provider SLOT] [--verbose]
+iobox email get MESSAGE_ID
+iobox email save MESSAGE_ID -o ./emails
+iobox email save -q "label:important" -n 50 -d 14 -o ./emails [--sync] [--attachments]
+iobox email save --thread THREAD_ID -o ./emails
 
-# Save emails
-iobox save -q "label:important" --max 50 -d 14 -o ./emails
+iobox email send --to recipient@example.com -s "Hello" -b "Message"     # dangerous
+iobox email forward MESSAGE_ID --to recipient@example.com               # dangerous
+iobox email label MESSAGE_ID --star --mark-read                         # standard
+iobox email label -q "from:x@y.com" --archive -y                        # batch
+iobox email trash MESSAGE_ID                                            # dangerous
+iobox email untrash MESSAGE_ID                                          # standard
 
-# Send
-iobox send --to recipient@example.com --subject "Hello" --body "Message"
-
-# Forward
-iobox forward --message-id MESSAGE_ID --to recipient@example.com
-
-# Drafts
-iobox draft-create --to recipient@example.com -s "Subject" -b "Body"
-iobox draft-list --max 10
-iobox draft-send --draft-id DRAFT_ID
-iobox draft-delete --draft-id DRAFT_ID
-
-# Label / Trash
-iobox label --message-id MSG_ID --star --mark-read
-iobox trash --message-id MSG_ID
+iobox email draft create --to recipient@example.com -s "Subject" -b "Body"
+iobox email draft list -n 10
+iobox email draft send DRAFT_ID                                         # dangerous
+iobox email draft delete DRAFT_ID
 ```
 
-### Calendar commands
+### Calendar
 
 ```bash
-# List events
-iobox events list --after 2026-01-01 --before 2026-04-01
-
-# Get a single event
+iobox events list --after 2026-01-01 --before 2026-04-01 [-q standup]
 iobox events get EVENT_ID
-
-# Save event as Markdown
 iobox events save EVENT_ID -o ./events
-
-# Create event (requires --mode standard)
 iobox events create --title "Team meeting" --start "2026-04-01T10:00:00" \
-    --end "2026-04-01T11:00:00" --attendee alice@company.com
-
-# RSVP (requires --mode standard)
-iobox events rsvp EVENT_ID --response accepted
-
-# Delete (requires --mode standard)
-iobox events delete EVENT_ID
+    --end "2026-04-01T11:00:00" --attendee alice@company.com           # standard
+iobox events rsvp EVENT_ID --response accepted                          # standard
+iobox events delete EVENT_ID                                            # dangerous
 ```
 
-### File commands
+### Files
 
 ```bash
-# List files
-iobox files list --query "Q4 report"
-
-# Get file metadata
+iobox files list "Q4 report"
 iobox files get FILE_ID
-
-# Save file info as Markdown
 iobox files save FILE_ID -o ./files
-
-# Upload (requires --mode standard)
-iobox files upload ./report.pdf --name "Q4 Report.pdf"
-
-# Delete to trash (requires --mode standard)
-iobox files delete FILE_ID
-
-# Create folder
-iobox files mkdir "Q4 Reports"
+iobox files upload ./report.pdf --name "Q4 Report.pdf"                  # standard
+iobox files mkdir "Q4 Reports"                                          # standard
+iobox files delete FILE_ID                                              # dangerous
 ```
 
-### Workspace commands
+### Workspaces and accounts
 
 ```bash
-# Create and manage workspaces
 iobox space create NAME
 iobox space list
 iobox space use NAME
 iobox space status
 
-# Manage service sessions
-iobox space add google you@gmail.com --email --calendar --drive --read
-iobox space add o365 you@company.com --email --calendar
-iobox space login 1        # re-authenticate by slot number
-iobox space logout 1       # revoke token, keep config
-iobox space remove 1       # remove slot entirely
+iobox space add google you@gmail.com --email --calendar --drive [--mode readonly|standard|dangerous]
+iobox space add o365 you@company.com --email --calendar --read
+iobox space mode 1 dangerous    # change what iobox may do with an account
+iobox space login 1             # sign in again (number, id or slot name)
+iobox space logout 1            # delete the saved token, keep the account
+iobox space remove 1            # remove the account from the workspace
 ```
-
-### Access modes
-
-```bash
-# Readonly — search and retrieve only
-iobox --mode readonly search -q "test"
-
-# Standard — adds drafts, labels, calendar/file writes
-iobox --mode standard events create --title "Meeting" ...
-
-# Dangerous — adds send, forward, trash
-iobox --mode dangerous send --to recipient@example.com --subject "Hi" --body "Hello"
-```
-
-Set via `--mode` flag or `IOBOX_MODE` environment variable.
 
 ## Output Format
 
@@ -266,13 +227,17 @@ to: recipient@example.com
 
 | Variable | Default | Description |
 |---|---|---|
-| `IOBOX_PROVIDER` | `gmail` | Active provider: `gmail` or `outlook` |
-| `IOBOX_MODE` | `standard` | Access mode: `readonly`, `standard`, `dangerous` |
-| `IOBOX_ACCOUNT` | `default` | Account profile for token storage |
-| `CREDENTIALS_DIR` | `.` | Directory for credential and token files |
-| `GOOGLE_APPLICATION_CREDENTIALS` | `credentials.json` | Google OAuth credentials path |
-| `OUTLOOK_CLIENT_ID` | — | Azure app client ID (required for Outlook) |
+| `IOBOX_HOME` | `~/.iobox` | Where workspaces, tokens and indexes live |
+| `IOBOX_GOOGLE_CLIENT_SECRETS` | `$IOBOX_HOME/credentials.json` | Google OAuth client file |
+| `IOBOX_MODE` | `standard` | Highest access mode: `readonly`, `standard`, `dangerous` |
+| `IOBOX_MCP_ROOT` | `~/iobox` | The only directory MCP tools may read from or write to |
+| `OUTLOOK_CLIENT_ID` | — | Azure app client ID (required for Microsoft 365) |
+| `OUTLOOK_CLIENT_SECRET` | — | Azure client secret (optional; without it the public-client flow is used) |
 | `OUTLOOK_TENANT_ID` | `common` | Azure tenant ID |
+
+A `.env` file in the working directory is loaded by the CLI and MCP server.
+
+Upgrading from 0.7? See the [migration guide](https://timainge.github.io/iobox/reference/migrating-0.8/) — the single-account commands and `CREDENTIALS_DIR`/`IOBOX_ACCOUNT`/`IOBOX_PROVIDER` are gone.
 
 ## Development
 

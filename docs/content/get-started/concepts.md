@@ -38,7 +38,7 @@ scopes = ["email", "calendar", "drive"]
 mode = "readonly"
 ```
 
-Each service session is authenticated once with OAuth when you add it. Tokens are stored per account under `~/.iobox/tokens/ACCOUNT/` and are shared by every service enabled for that account.
+Each service session is signed in once, in your browser, when you add it (`iobox space add`), and again only if you run `iobox space login`. Nothing else opens a browser. Tokens are stored per account under `~/.iobox/tokens/ACCOUNT/` and are shared by every service enabled for that account.
 
 | Scope | Google | Microsoft 365 |
 |---|---|---|
@@ -55,7 +55,9 @@ When a workspace loads, each enabled scope of each service session becomes a **p
 | `you@gmail.com` | `you-gmail` | `you-gmail-cal` | `you-gmail-drive` |
 | `corp@company.com` | `corp-company` | `corp-company-cal` | `corp-company-drive` |
 
-Queries **fan out** across every slot of the relevant type by default. Pass a slot name (`--provider` in the CLI, `provider=` in MCP tools and the SDK) to target one account.
+Searches and lists **fan out** across every slot of the relevant type by default. Pass a slot name (`--provider` in the CLI, `provider=` in MCP tools, `providers=[…]` / `ws.slot(kind, name)` in the SDK) to target one account.
+
+Operations on a single item — fetch by ID, send, create, delete — need exactly one slot. With one account of that type it is used automatically; with several, iobox stops and lists the slot names, and you pass the one you want. Every result carries the `slot` it came from, so you can pass it straight back.
 
 ## Resource
 
@@ -65,22 +67,19 @@ Any resource can be exported to Markdown with YAML frontmatter. See [Output form
 
 ## Access modes
 
-iobox has two layers of protection against unintended changes.
+iobox has two layers of protection against unintended changes, and an operation runs only if **both** allow it.
 
-**1. Per-account mode** — set when you add a service session. `--read` requests read-only OAuth scopes; omitting it requests read-write scopes. A read-only token *cannot* modify anything, regardless of what tool or command is used.
+**1. Account mode** — set when you add an account (`iobox space add … --mode readonly|standard|dangerous`, or `--read` for `readonly`) and changed later with `iobox space mode`. It decides the OAuth scopes requested and what may be done with that account. A `readonly` account holds a read-only token, so it *cannot* modify anything, whatever tool or command is used.
 
-**2. Process access mode** — set with `--mode` (CLI) or `IOBOX_MODE` (CLI and MCP). It controls which commands and tools are available at all:
+**2. Process mode** — set with `--mode` (CLI) or `IOBOX_MODE` (CLI and MCP). It is a ceiling on which commands and tools exist at all:
 
 | Mode | Allows | Example operations |
 |---|---|---|
 | `readonly` | Search, read, and save to disk | search, get, save, list |
-| `standard` *(default)* | Reversible writes | drafts, labels, create/update events, upload files |
-| `dangerous` | Outbound and destructive actions | send, forward, trash, delete events |
+| `standard` *(default)* | Reversible writes | drafts, labels, untrash, create/update events, upload files, create folders |
+| `dangerous` | Outbound and destructive actions | send, forward, send a draft, trash, delete events, delete files |
 
-Modes are additive: `standard` includes everything in `readonly`, and `dangerous` includes everything in `standard`.
-
-!!! note
-    The two layers are independent: an operation must be allowed by **both** the process mode and the account's token. In the CLI, the process mode gates email commands and the `events` / `files` subcommands the same way as the MCP tools (e.g. `events delete` needs `dangerous`; `files upload` needs `standard`); `space` and `workspace` are allowed in every mode. Sending mail — including sending a draft — always needs `dangerous`; note that `standard` permits `files delete` / `delete_file`. For a hard guarantee, add accounts with `--read`.
+Modes are additive: `standard` includes everything in `readonly`, and `dangerous` includes everything in `standard`. Sending mail — including sending a draft — always needs `dangerous` on both layers: run with `--mode dangerous` (or `IOBOX_MODE=dangerous`) **and** give the account `dangerous` with `iobox space mode ACCOUNT dangerous`. `space` commands are allowed in every mode.
 
 !!! tip
     For an AI assistant, start with `IOBOX_MODE=readonly` and add accounts with `--read`. Widen access deliberately once you trust the setup.
@@ -88,9 +87,9 @@ Modes are additive: `standard` includes everything in `readonly`, and `dangerous
 ## Where things live
 
 ```
-~/.iobox/
+~/.iobox/                 # or $IOBOX_HOME
   active_space            # name of the active workspace
-  credentials.json        # Google OAuth client (see Connect Google)
+  credentials.json        # Google OAuth client (or $IOBOX_GOOGLE_CLIENT_SECRETS)
   workspaces/
     personal.toml
     work.toml

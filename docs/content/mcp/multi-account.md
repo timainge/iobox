@@ -12,9 +12,12 @@ iobox space status
 ```
 
 ```
-#  service  account             scopes                 mode      status
-1  google   personal@gmail.com  email,calendar,drive   readonly  ✓ authenticated
-2  google   work@gmail.com      email,calendar,drive   readonly  ✓ authenticated
+Space: personal (active)
+
+#  Account                     Slot            Scopes                Mode      Status
+-  --------------------------  --------------  --------------------  --------  ---------
+1  google:personal@gmail.com   personal-gmail  email,calendar,drive  readonly  signed in
+2  google:work@gmail.com       work-gmail      email,calendar,drive  readonly  signed in
 ```
 
 That produces six [slots](../get-started/concepts.md#slot):
@@ -24,7 +27,7 @@ That produces six [slots](../get-started/concepts.md#slot):
 | personal@gmail.com | `personal-gmail` | `personal-gmail-cal` | `personal-gmail-drive` |
 | work@gmail.com | `work-gmail` | `work-gmail-cal` | `work-gmail-drive` |
 
-Restart your MCP host so the server picks up the new accounts.
+The server loads the workspace on every call, so the new accounts are available straight away.
 
 ## Fan-out (default)
 
@@ -32,7 +35,7 @@ Omit `provider` and a tool queries every slot of its type in parallel, then merg
 
 ```text
 User   → "Find every email from accountant@example.com across both accounts."
-Claude → search_gmail(query="from:accountant@example.com", days=90)
+Claude → search_emails(query="from:accountant@example.com", days=90)
            ↳ personal-gmail and work-gmail in parallel
 ```
 
@@ -44,11 +47,13 @@ Claude → search_workspace(query="Henderson")
            ↳ email, calendar, and files across all six slots
 ```
 
-If a slot fails — an expired token, a network error — it's logged and skipped. The remaining slots still return.
+Every result carries the `slot` it came from. If a slot fails — an expired token, a network error — the remaining slots still return, and the failure is appended to the results as `{"slot": ..., "error": ...}` so the assistant knows the answer is incomplete.
+
+Batch tools (`batch_modify_labels`, `batch_forward_emails`, `batch_trash_emails`, `save_emails_by_query`) fan out the same way, then act on each message through the account it was found in.
 
 ## Targeting one account
 
-Every workspace tool accepts `provider="<slot-name>"`:
+Tools that search or list accept `provider="<slot-name>"` to query one account:
 
 ```text
 User   → "What's on my work calendar next week?"
@@ -60,15 +65,31 @@ Assistants discover slot names with `list_provider_slots`:
 ```json
 {
   "workspace": "personal",
-  "email":    [{"name": "personal-gmail", "tags": [], "provider_class": "GmailProvider"},
-               {"name": "work-gmail",     "tags": [], "provider_class": "GmailProvider"}],
+  "email":    [{"name": "personal-gmail", "mode": "readonly", "provider_class": "GmailProvider"},
+               {"name": "work-gmail",     "mode": "readonly", "provider_class": "GmailProvider"}],
   "calendar": [{"name": "personal-gmail-cal", ...}, {"name": "work-gmail-cal", ...}],
   "file":     [{"name": "personal-gmail-drive", ...}, {"name": "work-gmail-drive", ...}]
 }
 ```
 
-!!! tip
-    Fetch-by-ID tools (`get_email`, `get_event`, `get_file`, …) use the **first** slot of their type when `provider` is omitted. When working across accounts, pass the same `provider` that the search result came from.
+### Single-item tools need a `provider`
+
+Tools that act on one item — `get_email`, `get_event`, `get_file`, `send_email`, `create_event`, `trash_email`, the draft tools, … — need to know which account. With one account of that kind they use it. With several, they return an error naming the choices rather than guessing:
+
+```json
+{"error": "Workspace 'personal' has several email accounts (personal-gmail, work-gmail); choose one with provider/--provider."}
+```
+
+Pass the `slot` from the search result you're acting on:
+
+```text
+Claude → search_emails(query="invoice")              → [{"message_id": "18e4…", "slot": "work-gmail", …}]
+Claude → get_email(message_id="18e4…", provider="work-gmail")
+```
+
+### Account modes
+
+Each slot's `mode` limits what tools may do with it, on top of the server's `IOBOX_MODE`. A `readonly` account can be read but never changed; sending needs a `dangerous` account. Change it from a terminal with `iobox space mode SLOT MODE`.
 
 ## Multiple workspaces
 
@@ -79,4 +100,4 @@ Every tool also accepts `workspace="<name>"` to query a workspace other than the
 - *"List my workspaces and the provider slots in each."*
 - *"Search both Gmail accounts for invoices this month and list them by sender."*
 - *"Compare my personal and work calendars next week and find a free hour on Thursday."*
-- *"What's the auth status of each slot?"* — calls `workspace_auth_status`.
+- *"What's the auth status of each slot?"* — calls `auth_status` (add *"check them live"* for `live=True`).

@@ -1,6 +1,11 @@
 # Rationalise on the workspace model
 
-Status: agreed (2026-11-15). Decisions: `email` group, keep `--provider`, keep the global mode as a ceiling, no deprecation window.
+Status: implemented on branch `rationalise-workspace` (2026-11-21). Decisions: `email` group, keep `--provider`, keep the global mode as a ceiling, no deprecation window.
+
+Deviations from the plan below:
+- No `paths.py` / `auth/common.py`: `space_config` already owned the home paths, so `IOBOX_HOME`, the client-secrets path and the token-file list live there; tier mapping is `modes.tier_for_mode`; O365 token files reuse `token_store`'s private-file helpers.
+- Email providers take no `mode=`: account modes are checked before any provider call (`ProviderSlot.require_mode`, using the CLI/MCP mode tables), which covers every provider uniformly.
+- Added `iobox space mode REF MODE` (changing standard ↔ dangerous needs no new sign-in) and made `space add`/`space login` the only commands that sign in — a live run showed a normal command opening three consent flows at once and saving tokens under the wrong account.
 
 ## Problem
 
