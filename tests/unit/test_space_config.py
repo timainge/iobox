@@ -631,3 +631,50 @@ class TestTomlValueValidation:
     def test_missing_mode_defaults_to_standard(self) -> None:
         self._write(self._svc().replace('mode = "standard"\n', ""))
         assert load_space("personal").services[0].mode == "standard"
+
+
+# ── Home, client secrets and token paths ──────────────────────────────────────
+
+
+class TestHomeAndCredentialPaths:
+    def test_iobox_home_env_override(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        import iobox.space_config as sc
+
+        monkeypatch.setenv("IOBOX_HOME", str(tmp_path / "custom"))
+        assert sc._resolve_home() == tmp_path / "custom"
+
+    def test_iobox_home_defaults_to_dot_iobox(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import iobox.space_config as sc
+
+        monkeypatch.delenv("IOBOX_HOME", raising=False)
+        assert sc._resolve_home() == Path.home() / ".iobox"
+
+    def test_client_secrets_default_under_home(self) -> None:
+        import iobox.space_config as sc
+
+        assert sc.google_client_secrets_file() == sc.IOBOX_HOME / "credentials.json"
+
+    def test_client_secrets_env_override(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import iobox.space_config as sc
+
+        monkeypatch.setenv("IOBOX_GOOGLE_CLIENT_SECRETS", str(tmp_path / "client.json"))
+        assert sc.google_client_secrets_file() == tmp_path / "client.json"
+
+    def test_token_files_include_legacy_microsoft_files_for_standard(self) -> None:
+        import iobox.space_config as sc
+
+        entry = ServiceEntry(
+            number=1, service="o365", account="a@corp.com", scopes=["email"], mode="dangerous"
+        )
+        names = [p.name for p in sc.token_files_for(entry)]
+        assert names == ["microsoft_token_standard.txt", "microsoft_token.txt", "o365_token.txt"]
+
+    def test_token_files_readonly_has_only_its_tier(self) -> None:
+        import iobox.space_config as sc
+
+        entry = ServiceEntry(
+            number=1, service="o365", account="a@corp.com", scopes=["email"], mode="readonly"
+        )
+        assert [p.name for p in sc.token_files_for(entry)] == ["microsoft_token_readonly.txt"]

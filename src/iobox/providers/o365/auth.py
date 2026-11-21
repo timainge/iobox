@@ -362,7 +362,7 @@ class MicrosoftAuth:
             address or ``"default"``).
         scopes: Microsoft Graph scopes to request (e.g. ``["basic", "Mail.Read"]``).
         credentials_dir: Base directory for credential files.  Defaults to
-            ``~/.iobox``.
+            the iobox home (``~/.iobox`` or ``$IOBOX_HOME``).
         client_id: Azure app client ID.  Reads ``OUTLOOK_CLIENT_ID`` if omitted.
         tenant_id: Azure tenant ID.  Reads ``OUTLOOK_TENANT_ID`` or ``"common"``.
         token_store: Optional custom ``TokenStore`` (e.g. Postgres-backed).
@@ -401,7 +401,9 @@ class MicrosoftAuth:
         # The account names a directory under tokens/; reject path-like values.
         self.account = validate_account(account)
         self.scopes: list[str] = list(scopes) if scopes else ["basic", "Mail.Read"]
-        self._credentials_dir = Path(credentials_dir or Path.home() / ".iobox")
+        import iobox.space_config as sc
+
+        self._credentials_dir = Path(credentials_dir) if credentials_dir else sc.IOBOX_HOME
         self.client_id: str = client_id or os.environ.get("OUTLOOK_CLIENT_ID") or ""
         self.client_secret: str = (
             client_secret

@@ -15,6 +15,8 @@ Usage::
     config = load_space("personal")
     ws = Workspace.from_config(config)
     results = ws.search("Q4 planning")
+
+or, for the named/active workspace, ``ws = load_workspace()``.
 """
 
 from __future__ import annotations
@@ -26,7 +28,6 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from email.utils import formataddr, getaddresses, parsedate_to_datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from iobox.providers.base import (
@@ -145,7 +146,37 @@ def sort_by_date(
     return [item for _, item in dated] + undated
 
 
+# ── Errors ────────────────────────────────────────────────────────────────────
+
+
+class WorkspaceError(ValueError):
+    """Base class for workspace resolution errors (all carry a user-facing message)."""
+
+
+class NoWorkspaceError(WorkspaceError):
+    """No workspace was named and none is active."""
+
+
+class WorkspaceLoadError(WorkspaceError):
+    """A named or active workspace exists in name but could not be loaded."""
+
+
+class SlotError(WorkspaceError):
+    """A provider slot could not be resolved (none of that kind, unknown, or ambiguous)."""
+
+
+class SlotModeError(WorkspaceError):
+    """The slot's account mode does not allow the requested operation."""
+
+
 # ── Provider slot ─────────────────────────────────────────────────────────────
+
+#: Slot kinds and the :class:`Workspace` attribute holding them.
+SLOT_KINDS: dict[str, str] = {
+    "email": "email_providers",
+    "calendar": "calendar_providers",
+    "file": "file_providers",
+}
 
 
 @dataclass
@@ -157,6 +188,20 @@ class ProviderSlot:
     tags: list[str] = field(default_factory=list)
     #: ``ServiceEntry.id`` this slot was built from (set by ``from_config``).
     service_id: str | None = None
+    #: Access mode granted to this account in the space config.
+    mode: str = "standard"
+
+    def require_mode(self, required: str, action: str) -> None:
+        """Raise :class:`SlotModeError` unless this slot's mode allows *required*."""
+        from iobox.modes import mode_allows
+
+        if mode_allows(self.mode, required):
+            return
+        ref = self.service_id or self.name
+        raise SlotModeError(
+            f"'{self.name}' is a {self.mode} account, but {action} needs {required}. "
+            f"Run `iobox space mode {ref} {required}` to allow it."
+        )
 
 
 #: Default look-back window for event text search when no ``after`` is given.
@@ -400,48 +445,61 @@ class Workspace:
 
     # ── Slot lookup (for fetch-by-ID and writes) ──────────────────────────────
 
-    @staticmethod
-    def _find_slot(slots: list[ProviderSlot], kind: str, slot_name: str | None) -> Any:
+    def slots(self, kind: str) -> list[ProviderSlot]:
+        """Return the slots of *kind* (``"email"``, ``"calendar"`` or ``"file"``)."""
+        if kind not in SLOT_KINDS:
+            raise ValueError(f"Unknown slot kind {kind!r}; expected one of {sorted(SLOT_KINDS)}")
+        slots: list[ProviderSlot] = getattr(self, SLOT_KINDS[kind])
+        return slots
+
+    def check_slot_name(self, kind: str, name: str | None) -> None:
+        """Raise :class:`SlotError` if *name* is given but names no *kind* slot."""
+        if name is None:
+            return
+        slots = self.slots(kind)
+        if not any(s.name == name for s in slots):
+            available = ", ".join(s.name for s in slots) or "none"
+            raise SlotError(f"No {kind} account '{name}' in workspace. Available: {available}")
+
+    def slot(self, kind: str, name: str | None = None) -> ProviderSlot:
+        """Resolve one slot of *kind*.
+
+        With *name*, return that slot. Without it, return the only slot of that
+        kind; when there are several the choice is ambiguous and must be made
+        explicitly (pass the ``"slot"`` value from a search result).
+
+        Raises:
+            SlotError: no slot of that kind, unknown *name*, or ambiguous.
+        """
+        slots = self.slots(kind)
         if not slots:
-            raise ValueError(f"No {kind} providers in workspace.")
-        if slot_name is None:
-            return slots[0].provider
-        for slot in slots:
-            if slot.name == slot_name:
-                return slot.provider
-        raise ValueError(
-            f"No {kind} provider slot '{slot_name}'. Available: {[s.name for s in slots]}"
-        )
+            raise SlotError(f"Workspace '{self.name}' has no {kind} accounts configured.")
+        if name is not None:
+            self.check_slot_name(kind, name)
+            return next(s for s in slots if s.name == name)
+        if len(slots) > 1:
+            names = ", ".join(s.name for s in slots)
+            raise SlotError(
+                f"Workspace '{self.name}' has several {kind} accounts ({names}); "
+                "choose one with provider/--provider."
+            )
+        return slots[0]
 
     def get_email_provider(self, slot_name: str | None = None) -> Any:
-        """Return the email provider in slot *slot_name* (default: the first slot).
+        """Return the email provider in slot *slot_name* (see :meth:`slot`).
 
         Pass the ``"slot"`` value from a search result to act on the account
         the message came from.
-
-        Raises:
-            ValueError: If no email providers are configured, or the named
-                slot does not exist.
         """
-        return self._find_slot(self.email_providers, "email", slot_name)
+        return self.slot("email", slot_name).provider
 
     def get_calendar_provider(self, slot_name: str | None = None) -> Any:
-        """Return the calendar provider in slot *slot_name* (default: the first slot).
-
-        Raises:
-            ValueError: If no calendar providers are configured, or the named
-                slot does not exist.
-        """
-        return self._find_slot(self.calendar_providers, "calendar", slot_name)
+        """Return the calendar provider in slot *slot_name* (see :meth:`slot`)."""
+        return self.slot("calendar", slot_name).provider
 
     def get_file_provider(self, slot_name: str | None = None) -> Any:
-        """Return the file provider in slot *slot_name* (default: the first slot).
-
-        Raises:
-            ValueError: If no file providers are configured, or the named
-                slot does not exist.
-        """
-        return self._find_slot(self.file_providers, "file", slot_name)
+        """Return the file provider in slot *slot_name* (see :meth:`slot`)."""
+        return self.slot("file", slot_name).provider
 
     # ── Factory ───────────────────────────────────────────────────────────────
 
@@ -456,10 +514,11 @@ class Workspace:
         Builds provider instances lazily from the service entries; auth happens
         on first API call, not at construction time.
         """
-        from iobox.modes import _tier_for_mode, get_google_scopes
+        import iobox.space_config as sc
+        from iobox.modes import get_google_scopes, tier_for_mode
         from iobox.providers.google.auth import GoogleAuth
 
-        creds_dir = credentials_dir or str(Path.home() / ".iobox")
+        creds_dir = credentials_dir or str(sc.IOBOX_HOME)
 
         email_slots: list[ProviderSlot] = []
         calendar_slots: list[ProviderSlot] = []
@@ -473,7 +532,7 @@ class Workspace:
 
             if entry.service == "google":
                 scopes = get_google_scopes(entry.scopes, entry.mode)
-                tier = _tier_for_mode(entry.mode)
+                tier = tier_for_mode(entry.mode)
                 auth = google_auth_cache.get(cache_key)
                 if auth is None:
                     auth = GoogleAuth(
@@ -489,7 +548,9 @@ class Workspace:
 
                     g_msg: Any = GmailProvider(auth=auth)
                     email_slots.append(
-                        ProviderSlot(name=entry.slug, provider=g_msg, service_id=entry.id)
+                        ProviderSlot(
+                            name=entry.slug, provider=g_msg, service_id=entry.id, mode=entry.mode
+                        )
                     )
 
                 if "calendar" in entry.scopes:
@@ -497,7 +558,12 @@ class Workspace:
 
                     g_cal: Any = GoogleCalendarProvider(auth=auth, mode=entry.mode)
                     calendar_slots.append(
-                        ProviderSlot(name=f"{entry.slug}-cal", provider=g_cal, service_id=entry.id)
+                        ProviderSlot(
+                            name=f"{entry.slug}-cal",
+                            provider=g_cal,
+                            service_id=entry.id,
+                            mode=entry.mode,
+                        )
                     )
 
                 if "drive" in entry.scopes:
@@ -506,7 +572,10 @@ class Workspace:
                     g_drv: Any = GoogleDriveProvider(auth=auth, mode=entry.mode)
                     file_slots.append(
                         ProviderSlot(
-                            name=f"{entry.slug}-drive", provider=g_drv, service_id=entry.id
+                            name=f"{entry.slug}-drive",
+                            provider=g_drv,
+                            service_id=entry.id,
+                            mode=entry.mode,
                         )
                     )
 
@@ -530,7 +599,9 @@ class Workspace:
 
                     o_msg: Any = OutlookProvider(auth=ms_auth)
                     email_slots.append(
-                        ProviderSlot(name=entry.slug, provider=o_msg, service_id=entry.id)
+                        ProviderSlot(
+                            name=entry.slug, provider=o_msg, service_id=entry.id, mode=entry.mode
+                        )
                     )
 
                 if "calendar" in entry.scopes:
@@ -543,7 +614,12 @@ class Workspace:
                         auth=ms_auth,
                     )
                     calendar_slots.append(
-                        ProviderSlot(name=f"{entry.slug}-cal", provider=o_cal, service_id=entry.id)
+                        ProviderSlot(
+                            name=f"{entry.slug}-cal",
+                            provider=o_cal,
+                            service_id=entry.id,
+                            mode=entry.mode,
+                        )
                     )
 
                 if "drive" in entry.scopes:
@@ -557,7 +633,10 @@ class Workspace:
                     )
                     file_slots.append(
                         ProviderSlot(
-                            name=f"{entry.slug}-drive", provider=o_drv, service_id=entry.id
+                            name=f"{entry.slug}-drive",
+                            provider=o_drv,
+                            service_id=entry.id,
+                            mode=entry.mode,
                         )
                     )
 
@@ -570,6 +649,39 @@ class Workspace:
             calendar_providers=calendar_slots,
             file_providers=file_slots,
         )
+
+
+# ── Loading ───────────────────────────────────────────────────────────────────
+
+
+def load_workspace(name: str | None = None, credentials_dir: str | None = None) -> Workspace:
+    """Load the named workspace, or the active one when *name* is None.
+
+    Raises:
+        NoWorkspaceError: no *name* given and no workspace is active.
+        WorkspaceLoadError: the workspace is missing or its config is invalid.
+    """
+    import iobox.space_config as sc
+
+    try:
+        target = name or sc.get_active_space()
+    except Exception as exc:
+        raise WorkspaceLoadError(f"Could not read the active workspace: {exc}") from exc
+    if not target:
+        raise NoWorkspaceError(
+            "No active workspace. Run `iobox space create NAME`, then "
+            "`iobox space add google|o365 ACCOUNT --email ...`."
+        )
+    try:
+        config = sc.load_space(target)
+    except FileNotFoundError:
+        available = ", ".join(sc.list_spaces()) or "none"
+        raise WorkspaceLoadError(
+            f"Workspace '{target}' not found. Available: {available}"
+        ) from None
+    except ValueError as exc:
+        raise WorkspaceLoadError(f"Could not load workspace '{target}': {exc}") from exc
+    return Workspace.from_config(config, credentials_dir=credentials_dir)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────

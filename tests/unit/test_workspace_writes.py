@@ -11,7 +11,15 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from iobox.workspace import ProviderSlot, Workspace
+from iobox.workspace import (
+    NoWorkspaceError,
+    ProviderSlot,
+    SlotError,
+    SlotModeError,
+    Workspace,
+    WorkspaceLoadError,
+    load_workspace,
+)
 
 
 def _make_ws_with_providers(*slots: tuple[str, str]) -> Workspace:
@@ -33,10 +41,14 @@ def _make_ws_with_providers(*slots: tuple[str, str]) -> Workspace:
 
 
 class TestGetEmailProvider:
-    def test_returns_first_slot_by_default(self):
+    def test_single_slot_is_the_default(self):
+        ws = _make_ws_with_providers(("gmail-personal", "standard"))
+        assert ws.get_email_provider() is ws.email_providers[0].provider
+
+    def test_several_slots_without_a_name_is_ambiguous(self):
         ws = _make_ws_with_providers(("gmail-personal", "standard"), ("gmail-work", "standard"))
-        p = ws.get_email_provider()
-        assert p is ws.email_providers[0].provider
+        with pytest.raises(SlotError, match="gmail-personal, gmail-work"):
+            ws.get_email_provider()
 
     def test_returns_named_slot(self):
         ws = _make_ws_with_providers(("gmail-personal", "standard"), ("outlook-work", "readonly"))
@@ -45,7 +57,7 @@ class TestGetEmailProvider:
 
     def test_raises_when_no_providers(self):
         ws = Workspace(name="empty")
-        with pytest.raises(ValueError, match="No email providers"):
+        with pytest.raises(SlotError, match="no email accounts"):
             ws.get_email_provider()
 
     def test_raises_for_unknown_slot_name(self):
@@ -79,9 +91,13 @@ class TestGetOtherProviders:
         ws = self._ws()
         assert ws.get_calendar_provider("b-cal") is ws.calendar_providers[1].provider
 
-    def test_calendar_default_first(self):
+    def test_calendar_default_is_ambiguous_with_two_slots(self):
+        with pytest.raises(SlotError, match="several calendar accounts"):
+            self._ws().get_calendar_provider()
+
+    def test_file_default_is_the_only_slot(self):
         ws = self._ws()
-        assert ws.get_calendar_provider() is ws.calendar_providers[0].provider
+        assert ws.get_file_provider() is ws.file_providers[0].provider
 
     def test_file_named_slot(self):
         ws = self._ws()
@@ -92,7 +108,7 @@ class TestGetOtherProviders:
             self._ws().get_calendar_provider("missing")
 
     def test_no_file_providers(self):
-        with pytest.raises(ValueError, match="No file providers"):
+        with pytest.raises(SlotError, match="no file accounts"):
             Workspace(name="x").get_file_provider()
 
     def test_dead_write_mode_helper_removed(self):
@@ -135,3 +151,62 @@ class TestWriteOpDelegation:
         provider = ws.get_email_provider()
         provider.untrash("m1")
         provider.untrash.assert_called_once_with("m1")
+
+
+# ---------------------------------------------------------------------------
+# Slot modes
+# ---------------------------------------------------------------------------
+
+
+class TestSlotMode:
+    def test_allows_equal_or_lower_requirement(self):
+        slot = ProviderSlot(name="a", provider=MagicMock(), mode="standard")
+        slot.require_mode("readonly", "reading")
+        slot.require_mode("standard", "labelling")
+
+    def test_refuses_higher_requirement_with_fix_hint(self):
+        slot = ProviderSlot(name="a", provider=MagicMock(), service_id="google-a", mode="standard")
+        with pytest.raises(SlotModeError, match="iobox space mode google-a dangerous"):
+            slot.require_mode("dangerous", "sending mail")
+
+    def test_readonly_slot_refuses_writes(self):
+        slot = ProviderSlot(name="a", provider=MagicMock(), mode="readonly")
+        with pytest.raises(SlotModeError, match="readonly account"):
+            slot.require_mode("standard", "labelling")
+
+
+# ---------------------------------------------------------------------------
+# load_workspace
+# ---------------------------------------------------------------------------
+
+
+class TestLoadWorkspace:
+    def test_no_active_workspace(self):
+        with pytest.raises(NoWorkspaceError, match="iobox space create"):
+            load_workspace()
+
+    def test_unknown_named_workspace(self):
+        with pytest.raises(WorkspaceLoadError, match="'nope' not found"):
+            load_workspace("nope")
+
+    def test_loads_active_workspace_with_slot_modes(self):
+        from iobox.space_config import ServiceEntry, SpaceConfig, save_space, set_active_space
+
+        save_space(
+            SpaceConfig(
+                name="personal",
+                services=[
+                    ServiceEntry(
+                        number=1,
+                        service="google",
+                        account="a@gmail.com",
+                        scopes=["email"],
+                        mode="readonly",
+                    )
+                ],
+            )
+        )
+        set_active_space("personal")
+        ws = load_workspace()
+        assert ws.name == "personal"
+        assert [(s.name, s.mode) for s in ws.email_providers] == [("a-gmail", "readonly")]

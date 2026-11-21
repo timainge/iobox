@@ -86,7 +86,7 @@ class TestGoogleAuth:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         custom = str(tmp_path / "custom_creds.json")
-        monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", custom)
+        monkeypatch.setenv("IOBOX_GOOGLE_CLIENT_SECRETS", custom)
         auth = GoogleAuth(credentials_dir=str(tmp_path))
         assert str(auth.credentials_file) == custom
 
@@ -195,7 +195,7 @@ class TestGoogleAuth:
             scopes=["scope"],
             credentials_dir=str(tmp_path),
         )
-        with pytest.raises(FileNotFoundError, match="Credentials file not found"):
+        with pytest.raises(FileNotFoundError, match="OAuth client file not found"):
             auth.get_credentials()
 
     def test_get_service_calls_build_with_correct_args(

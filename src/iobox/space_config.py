@@ -1,5 +1,9 @@
 """
-Space configuration — schema, I/O, and path constants for ~/.iobox/.
+Space configuration — schema, I/O, and path constants for the iobox home.
+
+The home directory is ``~/.iobox`` unless ``IOBOX_HOME`` is set. It holds
+workspace configs, OAuth tokens, semantic indexes and the Google OAuth client
+file (``credentials.json``, overridable with ``IOBOX_GOOGLE_CLIENT_SECRETS``).
 
 A *space* is a named collection of service sessions (google, o365) that
 form a user's workspace. This module owns the TOML config schema and the
@@ -32,7 +36,13 @@ logger = logging.getLogger(__name__)
 
 # ── Path constants (module-level so tests can monkeypatch) ────────────────────
 
-IOBOX_HOME: Path = Path.home() / ".iobox"
+
+def _resolve_home() -> Path:
+    raw = os.environ.get("IOBOX_HOME", "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".iobox"
+
+
+IOBOX_HOME: Path = _resolve_home()
 WORKSPACES_DIR: Path = IOBOX_HOME / "workspaces"
 TOKENS_DIR: Path = IOBOX_HOME / "tokens"
 INDEXES_DIR: Path = IOBOX_HOME / "indexes"
@@ -268,7 +278,30 @@ def set_active_space(name: str) -> None:
     _atomic_write_text(ACTIVE_SPACE_FILE, name)
 
 
-# ── Token-file probes ─────────────────────────────────────────────────────────
+# ── Credential and token paths ────────────────────────────────────────────────
+
+
+def google_client_secrets_file(home: Path | None = None) -> Path:
+    """Return the Google OAuth client file (``credentials.json``).
+
+    ``IOBOX_GOOGLE_CLIENT_SECRETS`` overrides the default of
+    ``<home>/credentials.json``, where *home* defaults to :data:`IOBOX_HOME`.
+    """
+    raw = os.environ.get("IOBOX_GOOGLE_CLIENT_SECRETS", "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return (home if home is not None else IOBOX_HOME) / "credentials.json"
+
+
+#: Pre-tier Microsoft token files; ``MicrosoftAuth`` migrates them into the
+#: standard tier on first use (they were always requested with write scopes).
+LEGACY_MICROSOFT_TOKEN_FILES: tuple[str, ...] = ("microsoft_token.txt", "o365_token.txt")
+
+
+def _tier(mode: str) -> str:
+    from iobox.modes import tier_for_mode
+
+    return tier_for_mode(mode)
 
 
 def token_file_for(entry: ServiceEntry) -> Path:
@@ -277,14 +310,25 @@ def token_file_for(entry: ServiceEntry) -> Path:
     The auth flow writes here on successful OAuth; the file's existence is
     treated as the source of truth for "is this session authenticated".
     """
-    base = IOBOX_HOME / "tokens" / validate_account(entry.account)
+    base = TOKENS_DIR / validate_account(entry.account)
     if entry.service == "google":
-        tier = "readonly" if entry.mode == "readonly" else "standard"
-        return base / f"token_{tier}.json"
+        return base / f"token_{_tier(entry.mode)}.json"
     if entry.service == "o365":
-        tier = "readonly" if entry.mode == "readonly" else "standard"
-        return base / f"microsoft_token_{tier}.txt"
+        return base / f"microsoft_token_{_tier(entry.mode)}.txt"
     return base / "unknown"
+
+
+def token_files_for(entry: ServiceEntry) -> list[Path]:
+    """Every token file that authenticates *entry* (the canonical one first).
+
+    Includes the legacy Microsoft files that ``MicrosoftAuth`` would migrate
+    into the standard tier, so ``space logout`` removes them too.
+    """
+    path = token_file_for(entry)
+    files = [path]
+    if entry.service == "o365" and _tier(entry.mode) == "standard":
+        files += [path.parent / name for name in LEGACY_MICROSOFT_TOKEN_FILES]
+    return files
 
 
 def is_authenticated(entry: ServiceEntry) -> bool:
@@ -296,17 +340,10 @@ def is_authenticated(entry: ServiceEntry) -> bool:
     ``o365_token.txt`` files also count — ``MicrosoftAuth`` migrates them into
     the standard tier on first use (readonly never inherits a write token).
     """
-    path = token_file_for(entry)
-    if path.exists():
+    if any(p.exists() for p in token_files_for(entry)):
         return True
     if entry.service == "google" and entry.mode == "readonly":
-        broader = path.parent / "token_standard.json"
-        if broader.exists():
-            return True
-    if entry.service == "o365" and entry.mode != "readonly":
-        for legacy in ("microsoft_token.txt", "o365_token.txt"):
-            if (path.parent / legacy).exists():
-                return True
+        return (token_file_for(entry).parent / "token_standard.json").exists()
     return False
 
 

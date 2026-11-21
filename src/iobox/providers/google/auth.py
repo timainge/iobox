@@ -69,7 +69,7 @@ class GoogleAuth:
         scopes: OAuth scope strings to request.  Build with
             :func:`iobox.modes.get_google_scopes`.
         credentials_dir: Base directory for credential and token files.
-            Defaults to the current working directory.
+            Defaults to the iobox home (``~/.iobox`` or ``$IOBOX_HOME``).
         tier: Token-file tier — ``"readonly"`` or ``"standard"``.  Determines
             the filename ``token_{tier}.json``.  Defaults to ``"readonly"``.
     """
@@ -88,7 +88,9 @@ class GoogleAuth:
         self.account = validate_account(account)
         self.scopes: list[str] = scopes or []
         self.tier = tier
-        self.credentials_dir = Path(credentials_dir or os.getcwd())
+        import iobox.space_config as sc
+
+        self.credentials_dir = Path(credentials_dir) if credentials_dir else sc.IOBOX_HOME
         # Default store preserves legacy on-disk layout. Server callers inject
         # a Postgres-backed store scoped to the request's authenticated user.
         self.token_store: TokenStore = token_store or FilesystemTokenStore(self.credentials_dir)
@@ -111,13 +113,12 @@ class GoogleAuth:
     def credentials_file(self) -> Path:
         """Path to the Google OAuth client credentials JSON file.
 
-        Respects the ``GOOGLE_APPLICATION_CREDENTIALS`` environment variable;
-        falls back to ``credentials.json`` in :attr:`credentials_dir`.
+        ``IOBOX_GOOGLE_CLIENT_SECRETS`` overrides the default of
+        ``credentials.json`` in :attr:`credentials_dir`.
         """
-        env_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-        if env_path:
-            return Path(env_path)
-        return self.credentials_dir / "credentials.json"
+        from iobox.space_config import google_client_secrets_file
+
+        return google_client_secrets_file(self.credentials_dir)
 
     # ── Core auth methods ─────────────────────────────────────────────────────
 
@@ -143,27 +144,7 @@ class GoogleAuth:
         if self._credentials and self._credentials.valid:
             return self._credentials
 
-        # Check for the GMAIL_TOKEN_FILE override (legacy single-file mode).
-        # This bypass exists so power users can point GoogleAuth at an arbitrary
-        # JSON file outside the TokenStore layout. It only triggers when the
-        # store is the default filesystem one — a custom store implies the
-        # caller wants tokens to flow through their store, not a magic env var.
-        legacy_token = os.environ.get("GMAIL_TOKEN_FILE", "token.json")
-        if legacy_token != "token.json" and isinstance(self.token_store, FilesystemTokenStore):
-            token_path_str = (
-                legacy_token
-                if os.path.isabs(legacy_token)
-                else str(self.credentials_dir / legacy_token)
-            )
-            if os.path.exists(token_path_str):
-                creds: Credentials | None = Credentials.from_authorized_user_file(  # type: ignore[no-untyped-call]
-                    token_path_str, self.scopes
-                )
-                if creds and creds.valid:
-                    self._credentials = creds
-                    return creds
-
-        creds = None
+        creds: Credentials | None = None
         refresh_failed = False
         loaded_tier = self.tier
         candidate_tiers = [self.tier] + (["standard"] if self.tier == "readonly" else [])
@@ -223,8 +204,10 @@ class GoogleAuth:
         creds_file = self.credentials_file
         if not creds_file.exists():
             msg = (
-                f"Credentials file not found at {creds_file}. "
-                "Please download OAuth 2.0 Client ID JSON from Google Cloud Console."
+                f"Google OAuth client file not found at {creds_file}. Download a "
+                "'Desktop app' OAuth client JSON from Google Cloud Console "
+                "(APIs & Services > Credentials) and save it there, or point "
+                "IOBOX_GOOGLE_CLIENT_SECRETS at it."
             )
             if refresh_failed:
                 msg = (

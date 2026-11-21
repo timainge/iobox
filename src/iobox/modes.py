@@ -92,13 +92,31 @@ def get_google_scopes(services: list[str], mode: str) -> list[str]:
     return result
 
 
-def _tier_for_mode(mode: str) -> str:
+def tier_for_mode(mode: str | None) -> str:
     """Return the token-file tier name for a mode string.
 
     Maps ``"readonly"`` → ``"readonly"`` and everything else →
     ``"standard"``.  Dangerous mode reuses standard-tier tokens.
     """
     return "readonly" if mode == "readonly" else "standard"
+
+
+_tier_for_mode = tier_for_mode
+
+_MODE_RANK: dict[str, int] = {"readonly": 0, "standard": 1, "dangerous": 2}
+
+
+def mode_allows(granted: str, required: str) -> bool:
+    """Whether an account/server granted *granted* may do what *required* needs."""
+    return (
+        _MODE_RANK[str(getattr(granted, "value", granted))]
+        >= _MODE_RANK[str(getattr(required, "value", required))]
+    )
+
+
+def required_mode(name: str, table: "dict[AccessMode, set[str]]") -> "AccessMode | None":
+    """Return the lowest mode whose allowlist in *table* contains *name* (None if none)."""
+    return next((m for m in AccessMode if name in table[m]), None)
 
 
 # CLI command names allowed per mode (typer subcommand names).
