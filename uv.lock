@@ -743,6 +743,7 @@ name = "iobox"
 version = "0.7.0"
 source = { editable = "." }
 dependencies = [
+    { name = "click" },
     { name = "google-api-python-client" },
     { name = "google-auth-httplib2" },
     { name = "google-auth-oauthlib" },
@@ -804,11 +805,12 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", marker = "extra == 'ai'", specifier = ">=0.40" },
+    { name = "click", specifier = ">=8.0" },
     { name = "google-api-python-client", specifier = ">=2.0" },
     { name = "google-auth-httplib2", specifier = ">=0.2" },
     { name = "google-auth-oauthlib", specifier = ">=1.0" },
     { name = "html2text", specifier = ">=2024.0" },
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2,<2" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6,<2" },
     { name = "mkdocs-shadcn", marker = "extra == 'docs'", specifier = "==0.10.2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0" },
@@ -832,7 +834,7 @@ provides-extras = ["outlook", "mcp", "ai", "semantic", "dev", "docs"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "mcp", specifier = ">=1.2" },
+    { name = "mcp", specifier = ">=1.2,<2" },
     { name = "mypy" },
     { name = "o365", specifier = ">=2.1.8" },
     { name = "pre-commit", specifier = ">=4.5.1" },

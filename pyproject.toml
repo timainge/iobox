@@ -34,6 +34,7 @@ dependencies = [
     "google-auth-oauthlib>=1.0",
     "html2text>=2024.0",
     "typer>=0.9",
+    "click>=8.0",
     "python-dotenv>=1.0",
     "python-dateutil>=2.8",
     "PyYAML>=6.0",
@@ -44,7 +45,7 @@ dependencies = [
 
 [project.optional-dependencies]
 outlook = ["O365>=2.1.8"]
-mcp = ["mcp>=1.2"]
+mcp = ["mcp>=1.2,<2"]
 ai = ["anthropic>=0.40"]
 semantic = ["sqlite-vec>=0.1", "openai>=1.0"]
 dev = [
@@ -146,7 +147,7 @@ dev-dependencies = [
     # Also declared as the `mcp` extra. Duplicated here so a plain `uv sync`
     # cannot uninstall it out from under the local iobox-mcp entry point that
     # Claude Desktop spawns. Dev-dependencies never reach the published wheel.
-    "mcp>=1.2",
+    "mcp>=1.2,<2",
     # Also the `outlook` extra; installed for development so the O365 provider
     # tests (which drive the real python-o365 classes) run instead of skipping.
     "O365>=2.1.8",
