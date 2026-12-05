@@ -25,7 +25,7 @@ All provider types and the workspace compositor are implemented and tested (Goog
 
 ## Version Policy
 
-**Current version: `0.7.0`** — will remain below `1.0.0` until O365 providers (Outlook email, calendar, OneDrive) are tested end-to-end against a real Microsoft 365 tenant. Do not bump to `1.0.0` or above until live O365 testing passes.
+**Current version: `0.8.0`** — will remain below `1.0.0` until O365 providers (Outlook email, calendar, OneDrive) are tested end-to-end against a real Microsoft 365 tenant. Do not bump to `1.0.0` or above until live O365 testing passes.
 
 Set up an M365 dev sandbox for O365 testing: see `.dev/testing-o365.md` for instructions.
 
@@ -73,6 +73,7 @@ src/iobox/providers/
     _retrieval.py        # Gmail message retrieval and attachment download
     _search.py           # Gmail API search and query parsing
     _sender.py           # Gmail compose, send, forward, draft management
+    _filters.py          # Gmail filters: preview (headers only), list, create (idempotent, backfill), delete
 
   o365/
     __init__.py
@@ -101,7 +102,7 @@ src/iobox/providers/
 - **`src/iobox/cli/`**: Typer CLI package — `__init__.py` (root app, global `--space/--mode`, `version`, cross-type `search`), `_common.py` (mode gating, workspace/slot resolution, shared options), `_space.py`, `_email.py`, `_events.py`, `_files.py`
 - **`src/iobox/__main__.py`**: Package entry point — `python -m iobox` delegates to `cli.app()`
 - **`src/iobox/modes.py`**: Access modes; CLI command and MCP tool tiers (`CLI_COMMANDS_BY_MODE`, `MCP_TOOLS_BY_MODE`); `required_mode()`, `mode_allows()`, `tier_for_mode()`, `get_google_scopes()` (`get_microsoft_scopes()` lives in `providers/o365/auth.py`)
-- **`src/iobox/auth_policy.py`**: Whether this process may open a browser for sign-in (only `space add`/`space login` may)
+- **`src/iobox/auth_policy.py`**: Whether this process may open a browser for sign-in (only `space add`/`space login` may), and how (`ConsentOptions`: `--no-browser` paste-back / device code, `--port` for an SSH tunnel; SSH sessions default to no-browser)
 - **`src/iobox/utils.py`**: Filenames, slugs, date parsing (`parse_date_range`, `parse_ymd`)
 - **`src/iobox/mcp_server/`**: FastMCP server package — `_core.py` (registry, error wrapping, workspace/slot resolution), `_paths.py` (`IOBOX_MCP_ROOT` confinement), `_email_tools.py`, `_calendar_files_tools.py`, `_workspace_tools.py`
 
@@ -161,6 +162,7 @@ Knowing these prevents subtle bugs when working across providers or converters:
 - **Outlook message IDs use ImmutableId** — Stable across folder moves. Set via `Prefer: IdType="ImmutableId"` header on all Graph requests.
 - **Write ops return `{"message_id": ..., "status": ...}` — not `"id"`** — All provider write methods return a dict with `message_id` as the ID key. CLI code must read `result.get("message_id", ...)`.
 - **Access modes gate subcommands and accounts** — `modes.py` lists qualified CLI names (`"email draft send"`, `"events delete"`) and MCP tool names per mode; the same tables give the mode an account (slot) needs. Anything that sends mail or deletes (`email send/forward/trash`, `email draft send`, `send_draft`, `delete_file` …) is `dangerous`. Add new write commands/tools to the right set — `test_every_tool_is_in_a_mode_table_and_vice_versa` enforces it for MCP.
+- **Optional scopes** — `modes.OPTIONAL_SCOPES` (`gmail.settings.basic`) are requested at sign-in but not required to load a saved token, so adding a scope never breaks existing sign-ins. Operations needing one check `GoogleAuth.has_scope()` and raise `MissingScopeError` ("run `iobox space login ACCOUNT`"); `space login` passes `optional_scopes=()` so it re-consents for them.
 - **Never guess an account** — single-item operations go through `Workspace.slot()`, which errors when several slots match; batch operations act through each result's `"slot"` (`run_batch`).
 - **Partial failure in Workspace fan-out must not propagate as exceptions** — `Workspace.search()` and `list_events()`/`list_files()` catch per-slot exceptions, log them, and continue. Never let one provider bring down the whole query.
 
@@ -189,7 +191,7 @@ iobox space add google you@gmail.com --email --calendar --drive --mode standard
 iobox space add o365 corp@company.com --email --calendar --read
 iobox space list | status | use NAME
 iobox space mode N|SLUG dangerous
-iobox space login N|SLUG     # the only commands that open a browser
+iobox space login N|SLUG|EMAIL [--no-browser | --port 8765]   # the only commands that sign in
 iobox space logout N|SLUG
 iobox space remove N|SLUG
 
@@ -207,6 +209,10 @@ iobox email forward MESSAGE_ID --to a@b.com
 iobox email label MESSAGE_ID --star | -q QUERY --archive -y
 iobox email trash MESSAGE_ID | untrash MESSAGE_ID
 iobox email draft create|list|send DRAFT_ID|delete DRAFT_ID
+iobox email poll [--since TOKEN] [--label gn/ingest --label-added]
+iobox email filters preview --from "@x.org OR @y.com" -d 90
+iobox email filters create --from "@x.org" --label gn/ingest --skip-inbox --apply-existing
+iobox email filters list | delete FILTER_ID
 
 # Calendar
 iobox events list --after 2026-01-01 --before 2026-03-31 [-q TEXT]

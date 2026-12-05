@@ -43,7 +43,7 @@ def _load_space_or_exit(name: str) -> SpaceConfig:
 
 
 def _resolve_entry(config: SpaceConfig, ref: str) -> ServiceEntry:
-    """Resolve a service session by number, id or slug (exits on failure)."""
+    """Resolve a service session by number, id, slug or account email (exits on failure)."""
     if ref.isdigit():
         for svc in config.services:
             if svc.number == int(ref):
@@ -52,7 +52,48 @@ def _resolve_entry(config: SpaceConfig, ref: str) -> ServiceEntry:
     for svc in config.services:
         if ref in (svc.id, svc.slug):
             return svc
+    by_account = [s for s in config.services if s.account.lower() == ref.strip().lower()]
+    if len(by_account) == 1:
+        return by_account[0]
+    if by_account:
+        numbers = ", ".join(str(s.number) for s in by_account)
+        fail(f"'{ref}' is in the space more than once (#{numbers}); give the number.")
     fail(f"No service session matching '{ref}'.")
+
+
+def _consent_options(no_browser: bool, port: int | None) -> Any:
+    """Sign-in options from the CLI flags; an SSH session implies ``--no-browser``."""
+    from iobox.auth_policy import ConsentOptions, in_remote_session
+
+    if port is not None and not 1024 <= port <= 65535:
+        fail("--port must be between 1024 and 65535.")
+    if not no_browser and port is None and in_remote_session():
+        typer.echo(
+            "SSH session detected: printing the sign-in URL instead of opening a browser "
+            "(use --port N to forward the redirect instead).",
+            err=True,
+        )
+        no_browser = True
+    return ConsentOptions(no_browser=no_browser, port=port)
+
+
+def _no_browser_option() -> Any:
+    return typer.Option(
+        False,
+        "--no-browser",
+        help="Don't open a browser here: print the sign-in URL to open on any machine "
+        "(Google: paste back the redirected URL; Microsoft: enter a device code). "
+        "Automatic in an SSH session.",
+    )
+
+
+def _port_option() -> Any:
+    return typer.Option(
+        None,
+        "--port",
+        help="Catch the Google sign-in redirect on this fixed local port, to forward it "
+        "from another machine (prints the `ssh -L` line).",
+    )
 
 
 def _google_authenticated_email(auth: Any, services: list[str]) -> str | None:
@@ -115,18 +156,19 @@ def _verify_authenticated_account(entry: ServiceEntry, authed_email: str | None)
         )
 
 
-def _authenticate_service_entry(entry: ServiceEntry) -> None:
+def _authenticate_service_entry(entry: ServiceEntry, options: Any = None) -> None:
     """Run OAuth for a service session and check the signed-in account matches."""
-    from iobox.auth_policy import set_interactive_auth
+    from iobox.auth_policy import ConsentOptions, set_interactive_auth
 
-    set_interactive_auth(True)
+    opts = options or ConsentOptions()
+    set_interactive_auth(True, opts)
     try:
-        _sign_in(entry)
+        _sign_in(entry, opts)
     finally:
         set_interactive_auth(False)
 
 
-def _sign_in(entry: ServiceEntry) -> None:
+def _sign_in(entry: ServiceEntry, options: Any = None) -> None:
     import iobox.space_config as sc
     from iobox.modes import get_google_scopes, tier_for_mode
 
@@ -140,6 +182,9 @@ def _sign_in(entry: ServiceEntry) -> None:
             scopes=get_google_scopes(entry.scopes, entry.mode),
             credentials_dir=creds_dir,
             tier=tier_for_mode(entry.mode),
+            # A sign-in asks for every scope, so it also picks up ones added
+            # since the saved token was granted (e.g. Gmail filters).
+            optional_scopes=(),
         )
         auth.get_credentials()
         authed_email = _google_authenticated_email(auth, entry.scopes)
@@ -151,6 +196,7 @@ def _sign_in(entry: ServiceEntry) -> None:
             scopes=get_microsoft_scopes(entry.scopes, entry.mode),
             credentials_dir=creds_dir,
             mode=entry.mode,
+            device_code=bool(options and options.no_browser),
         )
         authed_email = _o365_authenticated_email(ms_auth.get_account())
     _verify_authenticated_account(entry, authed_email)
@@ -285,6 +331,8 @@ def space_add(
         "(dangerous allows sending mail and deleting)",
     ),
     read: bool = typer.Option(False, "--read", help="Shorthand for --mode readonly"),
+    no_browser: bool = _no_browser_option(),
+    port: int | None = _port_option(),
 ) -> None:
     """Add an account to the space and sign in to it (opens a browser)."""
     from iobox.space_config import find_service, save_space, unique_slug
@@ -324,9 +372,10 @@ def space_add(
     except ValueError as exc:
         fail(str(exc))
 
-    typer.echo(f"Opening browser to sign in... (service: {service}, account: {account})")
+    options = _consent_options(no_browser, port)
+    typer.echo(f"Signing in... (service: {service}, account: {account})")
     try:
-        _authenticate_service_entry(entry)
+        _authenticate_service_entry(entry, options)
     except Exception as exc:
         fail(f"Authentication failed: {exc}")
 
@@ -341,7 +390,7 @@ def space_add(
 @app.command("mode")
 def space_mode(
     ctx: typer.Context,
-    ref: str = typer.Argument(..., help="Account: number, id or slot name"),
+    ref: str = typer.Argument(..., help="Account: number, id, slot name or email"),
     mode: str = typer.Argument(..., help="readonly, standard or dangerous"),
 ) -> None:
     """Change what iobox may do with an account."""
@@ -366,13 +415,16 @@ def space_mode(
 @app.command("login")
 def space_login(
     ctx: typer.Context,
-    ref: str = typer.Argument(..., help="Account: number, id or slot name"),
+    ref: str = typer.Argument(..., help="Account: number, id, slot name or email"),
+    no_browser: bool = _no_browser_option(),
+    port: int | None = _port_option(),
 ) -> None:
-    """Sign in to an account again."""
+    """Sign in to an account again (also grants permissions added since the last sign-in)."""
     entry = _resolve_entry(_load_space_or_exit(_target_space(ctx)), ref)
+    options = _consent_options(no_browser, port)
     typer.echo(f"Signing in #{entry.number} ({entry.service}/{entry.account})...")
     try:
-        _authenticate_service_entry(entry)
+        _authenticate_service_entry(entry, options)
     except Exception as exc:
         fail(f"Authentication failed: {exc}")
     typer.echo("Signed in ✓")
@@ -381,7 +433,7 @@ def space_login(
 @app.command("logout")
 def space_logout(
     ctx: typer.Context,
-    ref: str = typer.Argument(..., help="Account: number, id or slot name"),
+    ref: str = typer.Argument(..., help="Account: number, id, slot name or email"),
 ) -> None:
     """Delete an account's saved token (keeps it in the space)."""
     entry = _resolve_entry(_load_space_or_exit(_target_space(ctx)), ref)
@@ -397,7 +449,7 @@ def space_logout(
 @app.command("remove")
 def space_remove(
     ctx: typer.Context,
-    ref: str = typer.Argument(..., help="Account: number, id or slot name"),
+    ref: str = typer.Argument(..., help="Account: number, id, slot name or email"),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the confirmation prompt"),
 ) -> None:
     """Remove an account from the space (its token stays until `space logout`)."""

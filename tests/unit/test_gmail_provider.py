@@ -547,7 +547,7 @@ class TestSync:
     def test_get_new_messages(self, mock_new, provider):
         mock_new.return_value = ["m1", "m2", "m3"]
         result = provider.get_new_messages("12345")
-        mock_new.assert_called_once_with(provider._service, "12345")
+        mock_new.assert_called_once_with(provider._service, "12345", None, None)
         assert result == ["m1", "m2", "m3"]
 
     @patch("iobox.providers.google._search.get_new_messages")

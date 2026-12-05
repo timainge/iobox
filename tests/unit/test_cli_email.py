@@ -626,3 +626,146 @@ class TestProviderErrorsAreClean:
     def test_verbose_search_shows_thread(self):
         ws, _ = _one([_email("m1")])
         assert "Thread: t-m1" in invoke(ws, ["email", "search", "x", "--verbose"]).stdout
+
+
+# ── Filters and polling ───────────────────────────────────────────────────────
+
+
+class TestFiltersCli:
+    def test_preview_prints_senders_without_bodies(self):
+        ws, p = _one(mode="readonly")
+        p.preview_filter.return_value = {
+            "query": "from:@public.digital",
+            "days": 90,
+            "total": 2,
+            "truncated": False,
+            "senders": [
+                {
+                    "sender": "news@public.digital",
+                    "names": ["Public Digital"],
+                    "count": 2,
+                    "samples": [{"subject": "Issue 1", "date": "2026-12-01T09:00:00Z"}],
+                }
+            ],
+        }
+        result = invoke(
+            ws, ["--mode", "readonly", "email", "filters", "preview", "--from", "@public.digital"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "news@public.digital (Public Digital)" in result.stdout
+        assert "Issue 1" in result.stdout
+        assert "2 message(s) in the last 90 days from 1 sender(s)" in result.stdout
+
+    def test_preview_needs_a_criterion(self):
+        ws, _ = _one()
+        result = invoke(ws, ["email", "filters", "preview"])
+        assert result.exit_code == 1
+
+    def test_create_is_blocked_in_readonly_mode(self):
+        ws, p = _one()
+        result = invoke(
+            ws, ["--mode", "readonly", "email", "filters", "create", "--from", "x", "--label", "L"]
+        )
+        assert result.exit_code == 1
+        assert "--mode standard" in result.output
+        p.create_filter.assert_not_called()
+
+    def test_create_refused_for_readonly_account(self):
+        ws, p = _one(mode="readonly")
+        result = invoke(ws, ["email", "filters", "create", "--from", "x", "--label", "L"])
+        assert result.exit_code == 1
+        p.create_filter.assert_not_called()
+
+    def test_create_with_backfill(self):
+        from iobox.providers.base import FilterAction, FilterCriteria
+
+        ws, p = _one(mode="standard")
+        p.create_filter.return_value = {
+            "id": "f1",
+            "criteria": {"from": "@x.org"},
+            "action": {"add_labels": ["gn/ingest"], "remove_inbox": True},
+            "status": "created",
+            "applied_count": 7,
+            "applied_days": 30,
+        }
+        result = invoke(
+            ws,
+            [
+                "email", "filters", "create", "--from", "@x.org", "--label", "gn/ingest",
+                "--skip-inbox", "--apply-existing", "--days", "30",
+            ],
+        )  # fmt: skip
+        assert result.exit_code == 0, result.output
+        p.create_filter.assert_called_once_with(
+            FilterCriteria(from_addr="@x.org"),
+            FilterAction(add_label="gn/ingest", remove_inbox=True),
+            apply_to_existing=True,
+            days=30,
+        )
+        assert "Created filter" in result.stdout
+        assert "label gn/ingest, skip inbox" in result.stdout
+        assert "Labelled 7 existing message(s) from the last 30 days" in result.stdout
+
+    def test_missing_scope_is_a_clean_error(self):
+        from iobox.providers.base import MissingScopeError
+
+        ws, p = _one(mode="standard")
+        p.create_filter.side_effect = MissingScopeError(
+            "Re-consent needed for filters: run `iobox space login a@x.com`"
+        )
+        result = invoke(ws, ["email", "filters", "create", "--from", "x", "--mark-read"])
+        assert result.exit_code == 1
+        assert "Re-consent needed for filters" in result.output
+
+    def test_list_and_delete(self):
+        ws, p = _one(mode="standard")
+        p.list_filters.return_value = [
+            {"id": "f1", "criteria": {"from": "a@x.com"}, "action": {"never_spam": True}}
+        ]
+        listed = invoke(ws, ["email", "filters", "list"])
+        assert "ID: f1" in listed.stdout and "never spam" in listed.stdout
+        deleted = invoke(ws, ["email", "filters", "delete", "f1"])
+        assert deleted.exit_code == 0
+        p.delete_filter.assert_called_once_with("f1")
+
+    def test_not_supported(self):
+        ws, p = _one()
+        p.list_filters.side_effect = NotImplementedError("Mail filters are not supported")
+        result = invoke(ws, ["email", "filters", "list"])
+        assert result.exit_code == 1 and "not supported" in result.output
+
+
+class TestPollCli:
+    def test_start_token(self):
+        ws, p = _one(mode="readonly")
+        p.get_sync_state.return_value = "100"
+        result = invoke(ws, ["--mode", "readonly", "email", "poll"])
+        assert result.exit_code == 0 and "Sync token: 100" in result.stdout
+
+    def test_label_added_poll(self):
+        class GmailLike(MagicMock):
+            SUPPORTS_HISTORY_FILTERS = True
+
+        p = GmailLike()
+        p.get_new_messages_with_token.return_value = (["old-1"], "250")
+        ws = _ws(("personal", p, "readonly"))
+        result = invoke(
+            ws, ["email", "poll", "--since", "100", "--label", "gn/ingest", "--label-added"]
+        )
+        assert result.exit_code == 0, result.output
+        assert "old-1" in result.stdout and "Sync token: 250" in result.stdout
+        p.get_new_messages_with_token.assert_called_once_with(
+            "100", label="gn/ingest", history_types=["messageAdded", "labelAdded"]
+        )
+
+    def test_expired(self):
+        ws, p = _one()
+        p.get_new_messages_with_token.return_value = None
+        p.get_sync_state.return_value = "999"
+        result = invoke(ws, ["email", "poll", "--since", "1"])
+        assert result.exit_code == 2 and "expired" in result.output
+
+    def test_label_needs_gmail(self):
+        ws, _ = _one()
+        result = invoke(ws, ["email", "poll", "--since", "1", "--label", "x"])
+        assert result.exit_code == 1 and "only supported for Gmail" in result.output

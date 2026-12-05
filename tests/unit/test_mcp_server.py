@@ -2133,3 +2133,157 @@ class TestBatchAcrossAccounts:
         with patch(f"{MODULE}._get_workspace", return_value=ws):
             result = search_emails("x", start_date="last week")
         assert "Invalid date" in result[0]["error"]
+
+
+# ---------------------------------------------------------------------------
+# Gmail filters and label polling
+# ---------------------------------------------------------------------------
+
+
+class TestFilterTools:
+    def test_tiers(self):
+        from iobox.modes import MCP_TOOLS_BY_MODE, AccessMode
+
+        readonly = MCP_TOOLS_BY_MODE[AccessMode.readonly]
+        standard = MCP_TOOLS_BY_MODE[AccessMode.standard]
+        assert {"preview_filter", "list_filters", "poll_emails"} <= readonly
+        assert {"create_filter", "delete_filter"} <= standard
+        assert not {"create_filter", "delete_filter"} & readonly
+
+    def test_preview_works_on_a_readonly_account(self):
+        from iobox.mcp_server import preview_filter
+        from iobox.providers.base import FilterCriteria
+
+        provider = _make_provider()
+        provider.preview_filter.return_value = {"total": 0, "senders": []}
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="readonly")):
+            result = preview_filter(from_addr="@public.digital", days=30)
+        assert result == {"total": 0, "senders": []}
+        provider.preview_filter.assert_called_once_with(
+            FilterCriteria(from_addr="@public.digital"), 30
+        )
+
+    def test_preview_needs_a_criterion(self):
+        from iobox.mcp_server import preview_filter
+
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(_make_provider())):
+            assert "at least one" in preview_filter()["error"]
+
+    def test_create_refused_on_a_readonly_account(self):
+        from iobox.mcp_server import create_filter
+
+        provider = _make_provider()
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="readonly")):
+            result = create_filter(from_addr="x", add_label="L")
+        assert "readonly" in result["error"]
+        provider.create_filter.assert_not_called()
+
+    def test_create_passes_criteria_action_and_backfill(self):
+        from iobox.mcp_server import create_filter
+        from iobox.providers.base import FilterAction, FilterCriteria
+
+        provider = _make_provider()
+        provider.create_filter.return_value = {"id": "f1", "status": "created"}
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="standard")):
+            result = create_filter(
+                from_addr="a OR b",
+                add_label="gn/ingest",
+                remove_inbox=True,
+                apply_to_existing=True,
+                days=14,
+            )
+        assert result == {"id": "f1", "status": "created"}
+        provider.create_filter.assert_called_once_with(
+            FilterCriteria(from_addr="a OR b"),
+            FilterAction(add_label="gn/ingest", remove_inbox=True),
+            apply_to_existing=True,
+            days=14,
+        )
+
+    def test_missing_scope_comes_back_as_an_error(self):
+        from iobox.mcp_server import create_filter
+        from iobox.providers.base import MissingScopeError
+
+        provider = _make_provider()
+        provider.create_filter.side_effect = MissingScopeError("Re-consent needed for filters")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = create_filter(from_addr="x", mark_read=True)
+        assert result == {"error": "Re-consent needed for filters"}
+
+    def test_unsupported_provider(self):
+        from iobox.mcp_server import list_filters
+
+        provider = _make_provider()
+        provider.list_filters.side_effect = NotImplementedError(
+            "Mail filters are not supported for this provider."
+        )
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            assert list_filters() == [
+                {"error": "Mail filters are not supported for this provider."}
+            ]
+
+    def test_delete(self):
+        from iobox.mcp_server import delete_filter
+
+        provider = _make_provider()
+        provider.delete_filter.return_value = {"id": "f1", "status": "deleted"}
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="standard")):
+            assert delete_filter("f1") == {"id": "f1", "status": "deleted"}
+
+
+class _GmailLike(MagicMock):
+    SUPPORTS_HISTORY_FILTERS = True
+
+
+class TestPollEmails:
+    def test_without_token_returns_a_starting_token(self):
+        from iobox.mcp_server import poll_emails
+
+        provider = _make_provider()
+        provider.get_sync_state.return_value = "100"
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="readonly")):
+            assert poll_emails() == {"sync_token": "100", "message_ids": []}
+
+    def test_label_added_poll(self):
+        from iobox.mcp_server import poll_emails
+
+        provider = _GmailLike()
+        provider.get_new_messages_with_token.return_value = (["old-1"], "250")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider, mode="readonly")):
+            result = poll_emails("100", label="gn/ingest", label_added=True)
+        assert result == {"sync_token": "250", "message_ids": ["old-1"]}
+        provider.get_new_messages_with_token.assert_called_once_with(
+            "100", label="gn/ingest", history_types=["messageAdded", "labelAdded"]
+        )
+
+    def test_unfiltered_poll_calls_plain_method(self):
+        from iobox.mcp_server import poll_emails
+
+        provider = _make_provider()
+        provider.get_new_messages_with_token.return_value = (["n1"], "300")
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            poll_emails("100")
+        provider.get_new_messages_with_token.assert_called_once_with("100")
+
+    def test_expired_token(self):
+        from iobox.mcp_server import poll_emails
+
+        provider = _GmailLike()
+        provider.get_new_messages_with_token.return_value = None
+        provider.get_sync_state.return_value = "999"
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            result = poll_emails("1", label="x")
+        assert result == {"expired": True, "sync_token": "999", "message_ids": []}
+
+    def test_label_filters_refused_for_providers_without_them(self):
+        from iobox.mcp_server import poll_emails
+
+        provider = _make_provider()  # plain MagicMock: no SUPPORTS_HISTORY_FILTERS
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(provider)):
+            assert "only supported for Gmail" in poll_emails("1", label="x")["error"]
+
+    def test_label_added_needs_label(self):
+        from iobox.mcp_server import poll_emails
+
+        with patch(f"{MODULE}._get_workspace", return_value=_ws_with(_GmailLike())):
+            assert "needs label" in poll_emails("1", label_added=True)["error"]

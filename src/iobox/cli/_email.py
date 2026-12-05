@@ -49,6 +49,10 @@ app = typer.Typer(
 )
 draft_app = typer.Typer(help="Email drafts.", cls=HelpFirstGroup, no_args_is_help=True)
 app.add_typer(draft_app, name="draft")
+filters_app = typer.Typer(
+    help="Gmail filters: preview, list, create, delete.", cls=HelpFirstGroup, no_args_is_help=True
+)
+app.add_typer(filters_app, name="filters")
 
 
 @app.callback()
@@ -61,6 +65,12 @@ def _email_callback(ctx: typer.Context) -> None:
 def _draft_callback(ctx: typer.Context) -> None:
     """Email drafts."""
     gate(ctx, "email draft")
+
+
+@filters_app.callback()
+def _filters_callback(ctx: typer.Context) -> None:
+    """Gmail filters: preview, list, create, delete."""
+    gate(ctx, "email filters")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -693,3 +703,225 @@ def draft_delete(
     except Exception as exc:
         fail(f"Could not delete draft: {exc}")
     typer.echo(f"Deleted draft {draft_id}.")
+
+
+# ── Sync polling ──────────────────────────────────────────────────────────────
+
+
+@app.command("poll")
+def email_poll(
+    ctx: typer.Context,
+    since: str | None = typer.Option(
+        None, "--since", help="Sync token from the previous poll; omit to print a starting token"
+    ),
+    label: str | None = typer.Option(None, "--label", help="Only messages with this label"),
+    label_added: bool = typer.Option(
+        False, "--label-added", help="Also report existing mail that gained --label (Gmail)"
+    ),
+    provider: str | None = provider_option(),
+) -> None:
+    """Show messages that changed on one account since a sync token."""
+    ws = get_workspace(ctx)
+    slot = pick_slot(ws, "email", provider, "email poll")
+    p = slot.provider
+    if label_added and not label:
+        fail("--label-added needs --label.")
+    filtered = bool(label or label_added)
+    if filtered and not getattr(type(p), "SUPPORTS_HISTORY_FILTERS", False):
+        fail("--label / --label-added are only supported for Gmail accounts.")
+    try:
+        if not since:
+            typer.echo(f"Sync token: {p.get_sync_state()}")
+            return
+        kwargs: dict[str, Any] = {}
+        if filtered:
+            kwargs["label"] = label
+            kwargs["history_types"] = ["messageAdded", "labelAdded"] if label_added else None
+        result = p.get_new_messages_with_token(since, **kwargs)
+        if result is None:
+            typer.echo("The sync token has expired; search instead to catch up.", err=True)
+            typer.echo(f"Sync token: {p.get_sync_state()}")
+            raise typer.Exit(code=2)
+    except (ValueError, KeyError) as exc:
+        fail(str(exc))
+    message_ids, token = result
+    typer.echo(f"{len(message_ids)} message(s) changed on {slot.name}:")
+    for mid in message_ids:
+        typer.echo(f"  {mid}")
+    typer.echo(f"Sync token: {token}")
+
+
+# ── Filters ───────────────────────────────────────────────────────────────────
+
+
+def _filter_criteria(
+    from_addr: str | None,
+    to_addr: str | None,
+    subject: str | None,
+    query: str | None,
+    has_attachment: bool,
+) -> Any:
+    from iobox.providers.base import FilterCriteria
+
+    criteria = FilterCriteria(
+        from_addr=from_addr,
+        to_addr=to_addr,
+        subject=subject,
+        query=query,
+        has_attachment=has_attachment,
+    )
+    if criteria.is_empty():
+        fail("Give at least one of --from, --to, --subject, --query, --has-attachment.")
+    return criteria
+
+
+def _filter_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return fn(*args, **kwargs)
+    except NotImplementedError as exc:
+        fail(str(exc) or "Filters are not supported for this account.")
+    except (ValueError, KeyError, PermissionError) as exc:
+        fail(str(exc).strip("'\""))
+
+
+def _from_opt() -> Any:
+    return typer.Option(None, "--from", help="Sender(s): 'a@x.com OR @y.org'")
+
+
+def _to_opt() -> Any:
+    return typer.Option(None, "--to", help="Recipient(s)")
+
+
+def _subject_opt() -> Any:
+    return typer.Option(None, "--subject", help="Subject words")
+
+
+def _fquery_opt() -> Any:
+    return typer.Option(None, "--query", "-q", help="Gmail search query")
+
+
+def _attach_opt() -> Any:
+    return typer.Option(False, "--has-attachment", help="Only mail with attachments")
+
+
+def _print_filter(f: dict[str, Any]) -> None:
+    typer.echo(f"ID: {f.get('id', '')}")
+    crit = ", ".join(
+        f"{k}={v}" for k, v in (f.get("criteria") or {}).items() if v not in (False, None, "")
+    )
+    typer.echo(f"  Matches: {crit or '-'}")
+    action = f.get("action") or {}
+    parts = [f"label {name}" for name in action.get("add_labels", [])]
+    parts += [
+        text
+        for key, text in (
+            ("remove_inbox", "skip inbox"),
+            ("mark_read", "mark read"),
+            ("never_spam", "never spam"),
+        )
+        if action.get(key)
+    ]
+    parts += [f"remove label {name}" for name in action.get("remove_labels", [])]
+    if action.get("forward"):
+        parts.append(f"forward to {action['forward']}")
+    typer.echo(f"  Does:    {', '.join(parts) or '-'}")
+
+
+@filters_app.command("preview")
+def filters_preview(
+    ctx: typer.Context,
+    from_addr: str | None = _from_opt(),
+    to_addr: str | None = _to_opt(),
+    subject: str | None = _subject_opt(),
+    query: str | None = _fquery_opt(),
+    has_attachment: bool = _attach_opt(),
+    days: int = typer.Option(90, "--days", "-d", help="How far back to look"),
+    provider: str | None = provider_option(),
+) -> None:
+    """Show which recent mail a filter would match, by sender (headers only)."""
+    criteria = _filter_criteria(from_addr, to_addr, subject, query, has_attachment)
+    slot = pick_slot(get_workspace(ctx), "email", provider, "email filters preview")
+    result = _filter_call(slot.provider.preview_filter, criteria, days)
+    more = "+" if result["truncated"] else ""
+    typer.echo(f"Query: {result['query']}")
+    typer.echo(
+        f"{result['total']}{more} message(s) in the last {result['days']} days "
+        f"from {len(result['senders'])} sender(s) on {slot.name}:"
+    )
+    for sender in result["senders"]:
+        names = f" ({', '.join(sender['names'])})" if sender["names"] else ""
+        typer.echo(f"\n  {sender['count']:>4}  {sender['sender']}{names}")
+        for sample in sender["samples"]:
+            date = format_datetime(sample.get("date")) or sample.get("date", "")
+            typer.echo(f"        {date:<16}  {sample.get('subject') or '(no subject)'}")
+
+
+@filters_app.command("list")
+def filters_list(ctx: typer.Context, provider: str | None = provider_option()) -> None:
+    """List the Gmail filters on one account."""
+    slot = pick_slot(get_workspace(ctx), "email", provider, "email filters list")
+    filters = _filter_call(slot.provider.list_filters)
+    if not filters:
+        typer.echo(f"No filters on {slot.name}.")
+        return
+    typer.echo(f"{len(filters)} filter(s) on {slot.name}:\n")
+    for f in filters:
+        _print_filter(f)
+
+
+@filters_app.command("create")
+def filters_create(
+    ctx: typer.Context,
+    from_addr: str | None = _from_opt(),
+    to_addr: str | None = _to_opt(),
+    subject: str | None = _subject_opt(),
+    query: str | None = _fquery_opt(),
+    has_attachment: bool = _attach_opt(),
+    label: str | None = typer.Option(None, "--label", help="Label to apply (created if missing)"),
+    skip_inbox: bool = typer.Option(False, "--skip-inbox", help="Archive matching mail"),
+    mark_read: bool = typer.Option(False, "--mark-read", help="Mark matching mail read"),
+    never_spam: bool = typer.Option(False, "--never-spam", help="Never send it to spam"),
+    apply_existing: bool = typer.Option(
+        False, "--apply-existing", help="Also label matching mail from the last --days days"
+    ),
+    days: int = typer.Option(90, "--days", "-d", help="Window for --apply-existing"),
+    provider: str | None = provider_option(),
+) -> None:
+    """Create a Gmail filter (an identical existing filter is reused)."""
+    from iobox.providers.base import FilterAction
+
+    criteria = _filter_criteria(from_addr, to_addr, subject, query, has_attachment)
+    action = FilterAction(
+        add_label=label, remove_inbox=skip_inbox, mark_read=mark_read, never_spam=never_spam
+    )
+    slot = pick_slot(get_workspace(ctx), "email", provider, "email filters create")
+    result = _filter_call(
+        slot.provider.create_filter,
+        criteria,
+        action,
+        apply_to_existing=apply_existing,
+        days=days,
+    )
+    verb = "Created" if result.get("status") == "created" else "Already exists:"
+    typer.echo(f"{verb} filter on {slot.name}")
+    _print_filter(result)
+    if "applied_count" in result:
+        more = (
+            " (limit reached; run again to label more)" if result.get("applied_truncated") else ""
+        )
+        typer.echo(
+            f"Labelled {result['applied_count']} existing message(s) "
+            f"from the last {result['applied_days']} days{more}."
+        )
+
+
+@filters_app.command("delete")
+def filters_delete(
+    ctx: typer.Context,
+    filter_id: str = typer.Argument(..., help="Filter ID (from `iobox email filters list`)"),
+    provider: str | None = provider_option(),
+) -> None:
+    """Delete a Gmail filter (mail it labelled keeps its labels)."""
+    slot = pick_slot(get_workspace(ctx), "email", provider, "email filters delete")
+    _filter_call(slot.provider.delete_filter, filter_id)
+    typer.echo(f"Deleted filter {filter_id} on {slot.name}.")

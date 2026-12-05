@@ -774,7 +774,9 @@ class TestSpaceModes:
 
         seen: list[bool] = []
         with patch.object(
-            _space, "_sign_in", side_effect=lambda e: seen.append(interactive_auth_allowed())
+            _space,
+            "_sign_in",
+            side_effect=lambda e, opts=None: seen.append(interactive_auth_allowed()),
         ):
             _space._authenticate_service_entry(MagicMock())
         assert seen == [True]

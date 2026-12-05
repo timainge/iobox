@@ -33,10 +33,18 @@ SCOPE_IMPLIES: dict[str, set[str]] = {
 # ── Per-service scope constants ────────────────────────────────────────────────
 
 GMAIL_SCOPES_READONLY: list[str] = ["https://www.googleapis.com/auth/gmail.readonly"]
+#: Creating and deleting Gmail filters (``users.settings.filters``).
+GMAIL_SETTINGS_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic"
 GMAIL_SCOPES_STANDARD: list[str] = [
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/gmail.compose",
+    GMAIL_SETTINGS_SCOPE,
 ]
+
+#: Scopes requested at sign-in but not required to *use* a saved token.
+#: Tokens granted before a scope was added still load; the operations that
+#: need it check for it and ask for a fresh ``iobox space login``.
+OPTIONAL_SCOPES: frozenset[str] = frozenset({GMAIL_SETTINGS_SCOPE})
 
 CALENDAR_SCOPES_READONLY: list[str] = ["https://www.googleapis.com/auth/calendar.readonly"]
 CALENDAR_SCOPES_STANDARD: list[str] = ["https://www.googleapis.com/auth/calendar"]
@@ -125,6 +133,10 @@ _READONLY_CLI = {
     "email save",
     "email draft",
     "email draft list",
+    "email poll",
+    "email filters",
+    "email filters preview",
+    "email filters list",
     "events",
     "events list",
     "events get",
@@ -139,6 +151,8 @@ _STANDARD_CLI = _READONLY_CLI | {
     "email untrash",
     "email draft create",
     "email draft delete",
+    "email filters create",
+    "email filters delete",
     "events create",
     "events rsvp",
     "files upload",
@@ -172,6 +186,9 @@ _READONLY_MCP = {
     "download_email_attachment",
     "list_drafts",
     "list_labels",
+    "poll_emails",
+    "preview_filter",
+    "list_filters",
     # Cross-type search
     "search_workspace",
     "semantic_search_workspace",
@@ -199,6 +216,9 @@ _STANDARD_MCP = _READONLY_MCP | {
     "modify_labels",
     "batch_modify_labels",
     "untrash_email",
+    # Gmail filters change future mail handling, not existing content.
+    "create_filter",
+    "delete_filter",
     # Calendar writes
     "create_event",
     "update_event",

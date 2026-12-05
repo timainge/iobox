@@ -112,6 +112,8 @@ iobox space add SERVICE ACCOUNT [OPTIONS]
 | `--drive` | FLAG | | Enable Google Drive. Rejected for `o365` |
 | `--mode` | TEXT | `standard` | What iobox may do with this account: `readonly`, `standard`, or `dangerous` |
 | `--read` | FLAG | | Shorthand for `--mode readonly` |
+| `--no-browser` | FLAG | | Sign in from another machine — see [signing in over SSH](#signing-in-over-ssh) |
+| `--port` | INT | | Catch the Google redirect on this fixed port, for an SSH tunnel |
 
 At least one of `--email`, `--calendar`, `--drive` is required. A `readonly` account is given read-only OAuth scopes; `standard` and `dangerous` accounts get read-write scopes. `dangerous` additionally allows sending mail and deleting — see [access modes](index.md#access-modes).
 
@@ -127,7 +129,7 @@ iobox space add o365 corp@company.com --email --calendar
 ```
 
 ```
-Opening browser to sign in... (service: google, account: you@gmail.com)
+Signing in... (service: google, account: you@gmail.com)
 Added #1 (google/you@gmail.com) to 'personal' — signed in ✓
   slot:   you-gmail
   mode:   readonly
@@ -170,16 +172,42 @@ This needs a new sign-in with different permissions: `iobox space login 1`
 
 ## login
 
-Sign in to an account again, with its existing services and mode. Use it when a token has expired or been revoked, after `logout`, or after `mode` asks for it.
+Sign in to an account again, with its existing services and mode. Use it when a token has expired or been revoked, after `logout`, after `mode` asks for it, or when a command reports that the saved sign-in lacks a permission (e.g. *"Re-consent needed for filters"*). The new sign-in asks for every permission the account's services and mode need, so nothing granted before is dropped.
 
 ```
-iobox space login REF
+iobox space login REF [--no-browser | --port N]
 ```
+
+`REF` is the account's number, id, slot name or email address.
 
 ```bash
 iobox space login 1
 iobox space login corp-company
+iobox space login you@gmail.com --no-browser
 ```
+
+### Signing in over SSH
+
+`space add` and `space login` normally open a browser on the machine iobox runs on. When that machine is reached over SSH (or has no browser), use one of these instead. Each machine signs in with its own consent: never copy token files between machines.
+
+**Paste back the redirect (`--no-browser`)** — the default inside an SSH session. iobox prints a sign-in URL; open it in a browser on any machine and sign in. Google then sends the browser to `http://localhost:8085/?…`, which fails to load: copy the full address from the address bar and paste it at the prompt. For `o365` accounts, `--no-browser` uses Microsoft's device-code flow instead (enter the printed code at microsoft.com/devicelogin).
+
+```bash
+ssh brisket
+iobox space login you@gmail.com            # SSH detected: prints the URL
+```
+
+**Forward the redirect (`--port N`)** — iobox listens on a fixed port and prints the tunnel to open from the machine with the browser:
+
+```bash
+iobox space login you@gmail.com --port 8765
+# Waiting for the sign-in redirect on localhost:8765.
+# From the machine with the browser, forward the port first:
+#
+#     ssh -N -L 8765:localhost:8765 brisket
+```
+
+Run the `ssh -L` line on your laptop (Tailscale hostnames work too), then open the printed URL there. Add `--no-browser` as well to stop iobox trying to open a browser on the remote machine.
 
 ---
 

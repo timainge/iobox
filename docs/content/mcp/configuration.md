@@ -45,8 +45,8 @@ A refused path comes back as `{"error": "..."}`. To let the assistant attach or 
 
 | Mode | Adds | Tools |
 |---|---|---|
-| `readonly` | Reads and saves to local disk | `search_emails`, `get_email`, `get_emails`, `save_email`, `save_thread`, `save_emails_by_query`, `download_email_attachment`, `list_drafts`, `list_labels`, `search_workspace`, `semantic_search_workspace`, `list_events`, `get_event`, `save_event`, `list_files`, `get_file`, `get_file_content`, `save_file`, `download_file`, `list_workspaces`, `list_provider_slots`, `auth_status` |
-| `standard` | Reversible writes: drafts (create and delete only), labels, untrash, calendar and file writes, switching workspace | `create_draft`, `delete_draft`, `create_label`, `modify_labels`, `batch_modify_labels`, `untrash_email`, `create_event`, `update_event`, `rsvp_event`, `upload_file`, `create_folder`, `set_active_workspace` |
+| `readonly` | Reads and saves to local disk | `search_emails`, `get_email`, `get_emails`, `save_email`, `save_thread`, `save_emails_by_query`, `download_email_attachment`, `list_drafts`, `list_labels`, `poll_emails`, `preview_filter`, `list_filters`, `search_workspace`, `semantic_search_workspace`, `list_events`, `get_event`, `save_event`, `list_files`, `get_file`, `get_file_content`, `save_file`, `download_file`, `list_workspaces`, `list_provider_slots`, `auth_status` |
+| `standard` | Reversible writes: drafts (create and delete only), labels, Gmail filters, untrash, calendar and file writes, switching workspace | `create_draft`, `delete_draft`, `create_label`, `modify_labels`, `batch_modify_labels`, `untrash_email`, `create_filter`, `delete_filter`, `create_event`, `update_event`, `rsvp_event`, `upload_file`, `create_folder`, `set_active_workspace` |
 | `dangerous` | Outbound mail (including sending drafts) and deletion | `send_email`, `send_draft`, `forward_email`, `batch_forward_emails`, `trash_email`, `batch_trash_emails`, `delete_event`, `delete_file` |
 
 `standard` can create drafts but not send them — `send_draft` is in `dangerous`, so no `standard` tool sends mail.
@@ -131,4 +131,4 @@ Every tool needs a workspace. If there is no `workspace` argument and no active 
 
 ## Sign-in
 
-The server never opens a browser. It uses the tokens saved by `iobox space add` / `iobox space login`; an account that isn't signed in, or whose token no longer works, makes its tools return an error telling you to run `iobox space login` in a terminal. The server loads the workspace and its tokens on every call, so new accounts and fresh sign-ins are picked up without restarting the host.
+The server never opens a browser. To sign in on a machine you reach over SSH, see [signing in over SSH](../cli/space.md#signing-in-over-ssh). It uses the tokens saved by `iobox space add` / `iobox space login`; an account that isn't signed in, or whose token no longer works, makes its tools return an error telling you to run `iobox space login` in a terminal. The server loads the workspace and its tokens on every call, so new accounts and fresh sign-ins are picked up without restarting the host.

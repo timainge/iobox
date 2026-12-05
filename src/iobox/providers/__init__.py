@@ -22,6 +22,9 @@ from iobox.providers.base import (
     File,
     FileProvider,
     FileQuery,
+    FilterAction,
+    FilterCriteria,
+    MissingScopeError,
     Resource,
     ResourceQuery,
 )
@@ -34,6 +37,9 @@ __all__ = [
     "EmailMetadata",
     "EmailProvider",
     "EmailQuery",
+    "FilterAction",
+    "FilterCriteria",
+    "MissingScopeError",
     # Workspace resource hierarchy
     "Resource",
     "Email",

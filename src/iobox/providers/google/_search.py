@@ -84,43 +84,106 @@ def batch_get_metadata(
     return metadata_list
 
 
-def get_new_messages(service: Any, history_id: str) -> list[str] | None:
+#: ``users.history.list`` event types iobox can report.
+HISTORY_TYPES = ("messageAdded", "labelAdded")
+
+
+def get_message_changes(
+    service: Any,
+    history_id: str,
+    history_types: list[str] | tuple[str, ...] | None = None,
+    label_id: str | None = None,
+) -> tuple[list[str], str | None] | None:
+    """Message IDs changed since *history_id*, and the latest historyId seen.
+
+    Args:
+        service: Authenticated Gmail API service
+        history_id: Starting history ID
+        history_types: ``"messageAdded"`` (new mail, the default) and/or
+            ``"labelAdded"`` (a label added to existing mail, by hand or by a
+            filter run after the message arrived).
+        label_id: Only report messages that carry this label: new messages
+            arriving with it, or messages that *gained* it.
+
+    Returns:
+        ``(message_ids, latest_history_id)`` — IDs in history order, without
+        duplicates — or None when *history_id* has expired (the caller should
+        fall back to a search).
+    """
+    types = list(history_types or ["messageAdded"])
+    unknown = [t for t in types if t not in HISTORY_TYPES]
+    if unknown:
+        raise ValueError(
+            f"Unsupported history type(s) {unknown}; choose from {list(HISTORY_TYPES)}."
+        )
+    try:
+        seen: dict[str, None] = {}
+        latest: str | None = None
+        page_token = None
+        while True:
+            kwargs: dict[str, Any] = {
+                "userId": "me",
+                "startHistoryId": history_id,
+                "historyTypes": types,
+            }
+            if label_id:
+                kwargs["labelId"] = label_id
+            if page_token:
+                kwargs["pageToken"] = page_token
+            result = service.users().history().list(**kwargs).execute()
+            latest = result.get("historyId", latest)
+            for record in result.get("history", []):
+                if "messageAdded" in types:
+                    for item in record.get("messagesAdded", []):
+                        msg = item.get("message", {})
+                        if not label_id or label_id in msg.get("labelIds", []):
+                            seen.setdefault(msg["id"], None)
+                if "labelAdded" in types:
+                    for item in record.get("labelsAdded", []):
+                        if not label_id or label_id in item.get("labelIds", []):
+                            seen.setdefault(item["message"]["id"], None)
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                break
+        message_ids = list(seen)
+        logger.info(
+            f"Found {len(message_ids)} changed messages ({', '.join(types)}) "
+            f"since historyId {history_id}"
+        )
+        return message_ids, latest
+    except HttpError as e:
+        if getattr(getattr(e, "resp", None), "status", None) == 404:
+            logger.warning(f"History expired for historyId {history_id}, falling back to full sync")
+            return None
+        raise
+    except Exception as e:
+        if "404" in str(e) or "notFound" in str(e):
+            logger.warning(f"History expired for historyId {history_id}, falling back to full sync")
+            return None
+        raise
+
+
+def get_new_messages(
+    service: Any,
+    history_id: str,
+    history_types: list[str] | tuple[str, ...] | None = None,
+    label_id: str | None = None,
+) -> list[str] | None:
     """
     Get message IDs added since the given historyId.
 
     Args:
         service: Authenticated Gmail API service
         history_id: Starting history ID
+        history_types: See :func:`get_message_changes` (default ``["messageAdded"]``).
+        label_id: See :func:`get_message_changes`.
 
     Returns:
         List of message IDs added since history_id.
         Returns None if history is expired (API returns 404).
     """
-    try:
-        message_ids = []
-        page_token = None
-        while True:
-            kwargs: dict[str, Any] = {
-                "userId": "me",
-                "startHistoryId": history_id,
-                "historyTypes": ["messageAdded"],
-            }
-            if page_token:
-                kwargs["pageToken"] = page_token
-            result = service.users().history().list(**kwargs).execute()
-            for record in result.get("history", []):
-                for msg in record.get("messagesAdded", []):
-                    message_ids.append(msg["message"]["id"])
-            page_token = result.get("nextPageToken")
-            if not page_token:
-                break
-        logger.info(f"Found {len(message_ids)} new messages since historyId {history_id}")
-        return message_ids
-    except Exception as e:
-        if "404" in str(e) or "notFound" in str(e):
-            logger.warning(f"History expired for historyId {history_id}, falling back to full sync")
-            return None
-        raise
+    result = get_message_changes(service, history_id, history_types, label_id)
+    return None if result is None else result[0]
 
 
 def search_emails(

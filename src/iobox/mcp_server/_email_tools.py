@@ -852,3 +852,208 @@ def batch_trash_emails(
         count_key="trashed_count",
         action=lambda p, mid: p.trash(mid),
     )
+
+
+# ── Sync polling ──────────────────────────────────────────────────────────────
+
+
+@_tool
+def poll_emails(
+    sync_token: str | None = None,
+    label: str | None = None,
+    label_added: bool = False,
+    provider: str | None = None,
+    workspace: str | None = None,
+) -> dict:
+    """Report messages that changed on one email account since a sync token.
+
+    Call once without ``sync_token`` to get a starting token; call again with
+    the returned ``sync_token`` to get what changed since. Pass ``label`` to
+    poll one label (e.g. an ingest label), and ``label_added=True`` to also
+    report mail that *gained* the label after it arrived (labelled by hand or
+    by a filter run later). Label options are Gmail only.
+
+    Args:
+        sync_token: Token from the previous call (Gmail historyId); omit to start.
+        label: Only messages that carry this label (by name).
+        label_added: Also report existing messages that gained ``label``.
+        provider: Email slot to poll.
+        workspace: Optional workspace name (default: active workspace).
+
+    Returns:
+        ``sync_token`` (pass it next time) and ``message_ids``. When the token
+        has expired, ``expired: true`` and a fresh ``sync_token``: fall back to
+        a search (e.g. ``search_emails`` with ``label:NAME``) to catch up.
+    """
+    p = _provider(provider, workspace, "poll_emails")
+    filtered = bool(label or label_added)
+    if filtered and not getattr(type(p), "SUPPORTS_HISTORY_FILTERS", False):
+        raise ToolInputError("label / label_added polling is only supported for Gmail.")
+    if label_added and not label:
+        raise ToolInputError("label_added needs label: say which label to watch.")
+    if not sync_token:
+        return {"sync_token": p.get_sync_state(), "message_ids": []}
+    kwargs: dict[str, Any] = {}
+    if filtered:
+        kwargs["label"] = label
+        kwargs["history_types"] = ["messageAdded", "labelAdded"] if label_added else None
+    result = p.get_new_messages_with_token(sync_token, **kwargs)
+    if result is None:
+        return {"expired": True, "sync_token": p.get_sync_state(), "message_ids": []}
+    message_ids, new_token = result
+    return {"sync_token": new_token, "message_ids": message_ids}
+
+
+# ── Filters ───────────────────────────────────────────────────────────────────
+
+
+def _criteria(
+    from_addr: str | None,
+    to_addr: str | None,
+    subject: str | None,
+    query: str | None,
+    has_attachment: bool,
+) -> Any:
+    from iobox.providers.base import FilterCriteria
+
+    criteria = FilterCriteria(
+        from_addr=from_addr,
+        to_addr=to_addr,
+        subject=subject,
+        query=query,
+        has_attachment=has_attachment,
+    )
+    if criteria.is_empty():
+        raise ToolInputError(
+            "Give at least one of from_addr, to_addr, subject, query, has_attachment."
+        )
+    return criteria
+
+
+def _filter_call(fn: Any, *args: Any, **kwargs: Any) -> Any:
+    try:
+        return fn(*args, **kwargs)
+    except NotImplementedError as exc:
+        raise ToolInputError(str(exc) or "Filters are not supported for this provider.") from None
+    except ValueError as exc:
+        raise ToolInputError(str(exc)) from None
+
+
+@_tool
+def preview_filter(
+    from_addr: str | None = None,
+    to_addr: str | None = None,
+    subject: str | None = None,
+    query: str | None = None,
+    has_attachment: bool = False,
+    days: int = 90,
+    provider: str | None = None,
+    workspace: str | None = None,
+) -> dict:
+    """Test a Gmail filter before creating it: what recent mail would it match?
+
+    Runs the filter's search over the last ``days`` days and summarises it by
+    sender: count, display names and a few sample subjects/dates. Reads
+    headers only, never message bodies. Use it to check a query catches every
+    wanted sender and nothing personal.
+
+    Args:
+        from_addr: Sender(s), Gmail filter syntax (``a@x.com OR @y.org``).
+        to_addr: Recipient(s).
+        subject: Subject words.
+        query: Any Gmail search query (``list:news.example.com``).
+        has_attachment: Only mail with attachments.
+        days: How far back to look (default 90).
+        provider: Email slot (a Gmail account).
+        workspace: Optional workspace name (default: active workspace).
+
+    Returns:
+        ``query``, ``days``, ``total``, ``truncated`` and ``senders``.
+    """
+    criteria = _criteria(from_addr, to_addr, subject, query, has_attachment)
+    p = _provider(provider, workspace, "preview_filter")
+    return _filter_call(p.preview_filter, criteria, days)
+
+
+@_tool
+def list_filters(provider: str | None = None, workspace: str | None = None) -> list[dict]:
+    """List the Gmail filters on one account (criteria and actions, label names resolved).
+
+    Args:
+        provider: Email slot (a Gmail account).
+        workspace: Optional workspace name (default: active workspace).
+    """
+    return _filter_call(_provider(provider, workspace, "list_filters").list_filters)
+
+
+@_tool
+def create_filter(
+    from_addr: str | None = None,
+    to_addr: str | None = None,
+    subject: str | None = None,
+    query: str | None = None,
+    has_attachment: bool = False,
+    add_label: str | None = None,
+    remove_inbox: bool = False,
+    mark_read: bool = False,
+    never_spam: bool = False,
+    apply_to_existing: bool = False,
+    days: int = 90,
+    provider: str | None = None,
+    workspace: str | None = None,
+) -> dict:
+    """Create a Gmail filter for future mail; optionally label current matches too.
+
+    Run ``preview_filter`` with the same criteria first. Creating a filter
+    identical to an existing one returns the existing filter
+    (``status: "exists"``). Needs the account's gmail.settings.basic
+    permission: older sign-ins get a "re-consent needed" error naming the
+    `iobox space login` command to run.
+
+    Args:
+        from_addr: Sender(s), Gmail filter syntax (``a@x.com OR @y.org``).
+        to_addr: Recipient(s).
+        subject: Subject words.
+        query: Any Gmail search query.
+        has_attachment: Only mail with attachments.
+        add_label: Label to apply (created if missing).
+        remove_inbox: Skip the inbox (archive).
+        mark_read: Mark as read.
+        never_spam: Never send to spam.
+        apply_to_existing: Also add ``add_label`` to matching mail from the
+            last ``days`` days (only the label; other actions aren't applied).
+        days: Window for ``apply_to_existing`` (default 90).
+        provider: Email slot (a Gmail account).
+        workspace: Optional workspace name (default: active workspace).
+
+    Returns:
+        ``id``, ``criteria``, ``action``, ``status`` (created|exists), and
+        ``applied_count`` when ``apply_to_existing`` ran.
+    """
+    from iobox.providers.base import FilterAction
+
+    criteria = _criteria(from_addr, to_addr, subject, query, has_attachment)
+    action = FilterAction(
+        add_label=add_label,
+        remove_inbox=remove_inbox,
+        mark_read=mark_read,
+        never_spam=never_spam,
+    )
+    p = _provider(provider, workspace, "create_filter")
+    return _filter_call(
+        p.create_filter, criteria, action, apply_to_existing=apply_to_existing, days=days
+    )
+
+
+@_tool
+def delete_filter(
+    filter_id: str, provider: str | None = None, workspace: str | None = None
+) -> dict:
+    """Delete a Gmail filter (IDs from ``list_filters``). Labelled mail keeps its labels.
+
+    Args:
+        filter_id: Filter ID.
+        provider: Email slot (a Gmail account).
+        workspace: Optional workspace name (default: active workspace).
+    """
+    return _filter_call(_provider(provider, workspace, "delete_filter").delete_filter, filter_id)

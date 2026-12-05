@@ -16,8 +16,16 @@ import logging
 import re
 from typing import Any
 
-from iobox.providers.base import AttachmentInfo, EmailData, EmailProvider, EmailQuery
-from iobox.providers.google import _retrieval, _search, _sender
+from iobox.modes import GMAIL_SETTINGS_SCOPE
+from iobox.providers.base import (
+    AttachmentInfo,
+    EmailData,
+    EmailProvider,
+    EmailQuery,
+    FilterAction,
+    FilterCriteria,
+)
+from iobox.providers.google import _filters, _retrieval, _search, _sender
 from iobox.providers.google.auth import GoogleAuth
 
 logger = logging.getLogger(__name__)
@@ -55,6 +63,9 @@ class GmailProvider(EmailProvider):
             ``token_store`` to route OAuth tokens through an embedder-supplied
             backend (e.g. a Postgres-backed store for per-user storage).
     """
+
+    #: ``get_new_messages`` accepts ``history_types`` and ``label``.
+    SUPPORTS_HISTORY_FILTERS = True
 
     def __init__(self, auth: GoogleAuth) -> None:
         self._auth = auth
@@ -409,25 +420,89 @@ class GmailProvider(EmailProvider):
         """Return the current Gmail ``historyId`` as an opaque sync-state token."""
         return str(self.get_profile().get("historyId", ""))
 
-    def get_new_messages(self, sync_token: str) -> list[str] | None:
-        """Return message IDs added since ``sync_token`` (a Gmail historyId).
+    def _label_id(self, label: str | None) -> str | None:
+        return _retrieval.resolve_label_name(self._svc, label) if label else None
+
+    def get_new_messages(
+        self,
+        sync_token: str,
+        *,
+        history_types: list[str] | None = None,
+        label: str | None = None,
+    ) -> list[str] | None:
+        """Return message IDs changed since ``sync_token`` (a Gmail historyId).
+
+        By default only newly added messages are reported. Pass
+        ``history_types=["labelAdded"]`` (optionally with ``"messageAdded"``) to
+        also see a label added to existing mail, and ``label`` to keep only
+        messages that arrived with, or gained, that label.
 
         Returns ``None`` when the history has expired and a full re-sync is needed.
         """
-        return _search.get_new_messages(self._svc, sync_token)
+        return _search.get_new_messages(self._svc, sync_token, history_types, self._label_id(label))
 
-    def get_new_messages_with_token(self, sync_token: str) -> tuple[list[str], str] | None:
-        """Return new message IDs and the refreshed historyId since ``sync_token``.
+    def get_new_messages_with_token(
+        self,
+        sync_token: str,
+        *,
+        history_types: list[str] | None = None,
+        label: str | None = None,
+    ) -> tuple[list[str], str] | None:
+        """Return changed message IDs and the refreshed historyId since ``sync_token``.
 
-        Calls the existing history API and then fetches the current historyId from
-        the Gmail profile to return as the new sync token.
+        Takes the same filters as :meth:`get_new_messages`. The new token is the
+        historyId the history API reported (falling back to the profile), so no
+        change is missed between the two calls.
 
         Returns:
             A ``(message_ids, new_history_id)`` tuple, or ``None`` when the history
             has expired and a full re-sync is needed.
         """
-        message_ids = _search.get_new_messages(self._svc, sync_token)
-        if message_ids is None:
+        result = _search.get_message_changes(
+            self._svc, sync_token, history_types, self._label_id(label)
+        )
+        if result is None:
             return None
-        new_token = str(self.get_profile().get("historyId", ""))
-        return (message_ids, new_token)
+        message_ids, latest = result
+        new_token = latest or str(self.get_profile().get("historyId", ""))
+        return (message_ids, str(new_token))
+
+    # ------------------------------------------------------------------
+    # 7. Filters
+    # ------------------------------------------------------------------
+
+    def _require_settings_scope(self, what: str) -> None:
+        if not self._auth.has_scope(GMAIL_SETTINGS_SCOPE):
+            raise _filters.scope_error(self._auth.account, what)
+
+    def preview_filter(self, criteria: FilterCriteria, days: int = 90) -> dict[str, Any]:
+        """Summarise by sender the recent mail *criteria* match (headers only)."""
+        return _filters.preview_filter(self._svc, criteria, days)
+
+    def list_filters(self) -> list[dict[str, Any]]:
+        """Return the account's Gmail filters."""
+        return _filters.list_filters(self._svc)
+
+    def create_filter(
+        self,
+        criteria: FilterCriteria,
+        action: FilterAction,
+        *,
+        apply_to_existing: bool = False,
+        days: int = 90,
+    ) -> dict[str, Any]:
+        """Create a Gmail filter (or return an identical one); optionally label current matches."""
+        self._require_settings_scope("creating")
+        return _filters.create_filter(
+            self._svc,
+            self._auth.account,
+            criteria,
+            action,
+            apply_to_existing=apply_to_existing,
+            days=days,
+        )
+
+    def delete_filter(self, filter_id: str) -> dict[str, Any]:
+        """Delete a Gmail filter."""
+        self._require_settings_scope("deleting")
+        return _filters.delete_filter(self._svc, self._auth.account, filter_id)

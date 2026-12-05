@@ -22,6 +22,11 @@ iobox email COMMAND [ARGS] [OPTIONS]
 | [`draft create`](#drafts) | `standard` | Create a draft |
 | [`draft delete`](#drafts) | `standard` | Delete a draft |
 | [`draft send`](#drafts) | `dangerous` | Send a draft |
+| [`poll`](#poll) | `readonly` | Messages that changed since a sync token (optionally: gained a label) |
+| [`filters preview`](#filters) | `readonly` | What recent mail a Gmail filter would match, by sender |
+| [`filters list`](#filters) | `readonly` | List Gmail filters |
+| [`filters create`](#filters) | `standard` | Create a Gmail filter; optionally label current matches |
+| [`filters delete`](#filters) | `standard` | Delete a Gmail filter |
 
 The mode is the lowest one that allows the command, for both the global `--mode` and the account's own mode — see [access modes](index.md#access-modes).
 
@@ -303,4 +308,88 @@ Found 2 draft(s) on you-gmail:
 ID: r18e4a2b3c1d5f6a7
   Subject: Draft Report
   Preview: Here is the quarterly report for...
+```
+
+---
+
+## poll
+
+Report the messages that changed on one account since a sync token. Run it without `--since` to get a starting token, then pass the token it prints each time.
+
+```
+iobox email poll [--since TOKEN] [--label NAME [--label-added]] [--provider SLOT]
+```
+
+| Option | Description |
+|---|---|
+| `--since` | Sync token from the previous poll (a Gmail historyId / Outlook delta link). Omit to print a starting token |
+| `--label` | Gmail: only messages that carry this label |
+| `--label-added` | Gmail: also report existing mail that *gained* `--label` after it arrived (labelled by hand, or by a filter run later). Needs `--label` |
+
+By default only newly arrived mail is reported. When the token is too old (Gmail keeps about a week of history) the command prints a fresh token and exits with status `2`; search instead to catch up (e.g. `iobox email search "label:gn-ingest"`).
+
+```bash
+iobox email poll --provider you-gmail
+# Sync token: 4512930
+iobox email poll --provider you-gmail --since 4512930 --label gn/ingest --label-added
+```
+
+```
+2 message(s) changed on you-gmail:
+  19a4c2f0e1b2d3a4
+  19a4c31b7c8d9e0f
+Sync token: 4513377
+```
+
+---
+
+## Filters
+
+Gmail filters act on mail as it arrives. Preview a filter first to see which senders it catches, then create it. Outlook accounts report "not supported" (inbox rules are not implemented yet).
+
+```
+iobox email filters preview CRITERIA [--days N] [--provider SLOT]
+iobox email filters list   [--provider SLOT]
+iobox email filters create CRITERIA ACTIONS [--apply-existing [--days N]] [--provider SLOT]
+iobox email filters delete FILTER_ID [--provider SLOT]
+```
+
+| Criteria | Description |
+|---|---|
+| `--from` | Sender(s), Gmail filter syntax: `news@x.com OR @y.org` |
+| `--to` | Recipient(s) |
+| `--subject` | Subject words |
+| `-q/--query` | Any Gmail search query, e.g. `list:news.example.com` |
+| `--has-attachment` | Only mail with attachments |
+
+| Action | Description |
+|---|---|
+| `--label NAME` | Apply a label (created if missing) |
+| `--skip-inbox` | Archive matching mail |
+| `--mark-read` | Mark it read |
+| `--never-spam` | Never send it to spam |
+
+- **`preview`** runs the filter's search over the last `--days` (default `90`) and lists each sender with a count, display names and up to three sample subjects and dates. It reads message headers only, never bodies, and works in `readonly` mode.
+- **`create`** returns the existing filter when an identical one is already there, rather than adding a duplicate. Gmail filters only touch new mail; `--apply-existing` also adds `--label` to matching mail from the last `--days` days (up to 5,000 messages). Only the label is applied to existing mail, not the other actions.
+- **`delete`** removes the filter; mail it already labelled keeps its labels.
+
+Creating and deleting filters needs Gmail's `gmail.settings.basic` permission. Accounts signed in before iobox 0.8 don't have it: `create` and `delete` stop with *"Re-consent needed for filters"*. Run `iobox space login ACCOUNT` once; the new sign-in keeps every permission the account already had. Reading (`preview`, `list`) works without it.
+
+```bash
+iobox email filters preview --from "@public.digital OR @apolitical.co" --days 180
+iobox email filters create --from "@public.digital OR @apolitical.co" \
+    --label gn/ingest --skip-inbox --apply-existing
+iobox email filters list
+iobox email filters delete ANe1BmhPZ6sE3l8kz9yZw
+```
+
+```
+Query: from:(@public.digital OR @apolitical.co)
+14 message(s) in the last 180 days from 2 sender(s) on you-gmail:
+
+    9  hello@public.digital (Public Digital)
+        2026-11-28 09:02  Public Digital weekly: service design at scale
+        2026-11-21 09:01  Public Digital weekly: what we learned in 2026
+        2026-11-14 09:00  Public Digital weekly: platforms
+...
 ```

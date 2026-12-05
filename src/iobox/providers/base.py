@@ -94,6 +94,49 @@ class EmailQuery:
     in_trash: bool = False
 
 
+class MissingScopeError(PermissionError):
+    """The account's saved sign-in lacks a permission the operation needs.
+
+    The fix is a fresh consent (``iobox space login``), which requests the
+    account's full scope set so nothing already granted is dropped.
+    """
+
+
+@dataclass
+class FilterCriteria:
+    """What a mail filter matches. Empty fields are ignored; at least one is needed.
+
+    ``from_addr``/``to_addr``/``subject`` accept the provider's filter syntax
+    (Gmail: ``a@x.com OR @y.org``); ``query`` is a native search query.
+    """
+
+    from_addr: str | None = None
+    to_addr: str | None = None
+    subject: str | None = None
+    query: str | None = None
+    has_attachment: bool = False
+
+    def is_empty(self) -> bool:
+        return not (
+            self.from_addr or self.to_addr or self.subject or self.query or self.has_attachment
+        )
+
+
+@dataclass
+class FilterAction:
+    """What a mail filter does to matching mail. At least one action is needed."""
+
+    #: Label name to apply (created if missing).
+    add_label: str | None = None
+    #: Skip the inbox (archive).
+    remove_inbox: bool = False
+    mark_read: bool = False
+    never_spam: bool = False
+
+    def is_empty(self) -> bool:
+        return not (self.add_label or self.remove_inbox or self.mark_read or self.never_spam)
+
+
 class EmailProvider(ABC):
     """Abstract interface for email provider backends.
 
@@ -216,6 +259,43 @@ class EmailProvider(ABC):
         opt in explicitly.
         """
         raise NotImplementedError
+
+    # ── 8. Filters (optional — Gmail only for now) ────────────
+    # Outlook inbox rules are not implemented; the defaults raise
+    # NotImplementedError so callers can report "not supported".
+
+    def preview_filter(self, criteria: FilterCriteria, days: int = 90) -> dict[str, Any]:
+        """Run the search a filter would match and summarise it by sender.
+
+        Metadata only (no bodies), so it is safe in readonly mode. Returns
+        ``{"query", "days", "total", "truncated", "senders": [{"sender",
+        "count", "samples": [{"subject", "date"}]}]}``.
+        """
+        raise NotImplementedError("Mail filters are not supported for this provider.")
+
+    def list_filters(self) -> list[dict[str, Any]]:
+        """Return the account's filters as ``{"id", "criteria", "action"}`` dicts."""
+        raise NotImplementedError("Mail filters are not supported for this provider.")
+
+    def create_filter(
+        self,
+        criteria: FilterCriteria,
+        action: FilterAction,
+        *,
+        apply_to_existing: bool = False,
+        days: int = 90,
+    ) -> dict[str, Any]:
+        """Create a filter (or return an identical existing one).
+
+        Returns ``{"id", "criteria", "action", "status": "created"|"exists"}``,
+        plus ``"applied_count"`` when *apply_to_existing* labelled current
+        matches from the last *days* days.
+        """
+        raise NotImplementedError("Mail filters are not supported for this provider.")
+
+    def delete_filter(self, filter_id: str) -> dict[str, Any]:
+        """Delete a filter; returns ``{"id", "status": "deleted"}``."""
+        raise NotImplementedError("Mail filters are not supported for this provider.")
 
     # ── 7. Batch Operations (optional — loop default) ──────────
     # Non-abstract convenience methods for bulk org operations.

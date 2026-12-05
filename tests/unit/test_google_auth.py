@@ -183,7 +183,8 @@ class TestGoogleAuth:
 
         assert result is mock_creds
         mock_flow_cls.assert_called_once()
-        mock_flow.run_local_server.assert_called_once_with(port=0)
+        mock_flow.run_local_server.assert_called_once()
+        assert mock_flow.run_local_server.call_args.kwargs["port"] == 0
 
     def test_get_credentials_raises_when_no_creds_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -419,7 +420,7 @@ class TestConcurrency:
 
         calls = 0
 
-        def slow_flow(port: int) -> MagicMock:
+        def slow_flow(**kwargs: object) -> MagicMock:
             nonlocal calls
             calls += 1
             time.sleep(0.05)

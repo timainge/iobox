@@ -43,12 +43,17 @@ When an assistant gets an error such as *"Workspace 'personal' has several email
 | `download_email_attachment` | readonly | Download one attachment to disk or return it as base64 | `message_id`, `attachment_id`, `output_path`, `return_base64` |
 | `list_drafts` | readonly | List drafts on one account | `max_results=10` |
 | `list_labels` | readonly | List labels (Gmail) or categories (Outlook) on one account | — |
+| `poll_emails` | readonly | Messages that changed on one account since a sync token; call without one to start. Gmail: `label` keeps messages with that label, `label_added=True` also reports mail that gained it later. Returns `expired: true` and a fresh token when the token is too old | `sync_token`, `label`, `label_added` |
+| `preview_filter` | readonly | Test a Gmail filter: recent matches grouped by sender, with counts and sample subjects/dates (headers only, no bodies) | `from_addr`, `to_addr`, `subject`, `query`, `has_attachment`, `days=90` |
+| `list_filters` | readonly | List Gmail filters on one account | — |
 | `create_draft` | standard | Create a draft | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `attachments` |
 | `delete_draft` | standard | Delete a draft | `draft_id` |
 | `create_label` | standard | Create a label, including nested (`Parent/Child`) | `name` |
 | `modify_labels` | standard | Read/unread, star, archive, add/remove label on one message | `message_id`, `mark_read`, `mark_unread`, `star`, `unstar`, `archive`, `add_label`, `remove_label` |
 | `batch_modify_labels` | standard | Same actions for every message matching a query (see [batch limits](#batch-limits)) | `query`, `max_results=10`, `days=7`, `start_date`, `end_date`, …same flags |
 | `untrash_email` | standard | Restore a message from the trash | `message_id` |
+| `create_filter` | standard | Create a Gmail filter (an identical existing one is returned with `status: "exists"`). `apply_to_existing` also adds the label to matches from the last `days` days. Needs the gmail.settings.basic permission; older sign-ins get "re-consent needed" | criteria as `preview_filter`, `add_label`, `remove_inbox`, `mark_read`, `never_spam`, `apply_to_existing`, `days=90` |
+| `delete_filter` | standard | Delete a Gmail filter | `filter_id` |
 | `send_email` | dangerous | Send a new email | `to`, `subject`, `body`, `cc`, `bcc`, `html`, `attachments` |
 | `send_draft` | dangerous | Send an existing draft | `draft_id` |
 | `forward_email` | dangerous | Forward a message | `message_id`, `to`, `note` |
@@ -56,7 +61,7 @@ When an assistant gets an error such as *"Workspace 'personal' has several email
 | `trash_email` | dangerous | Move a message to the trash | `message_id` |
 | `batch_trash_emails` | dangerous | Trash every message matching a query (see [batch limits](#batch-limits)) | `query`, `max_results=10`, `days=7`, `start_date`, `end_date` |
 
-Email tools work against whichever email provider the account uses (Gmail or Outlook).
+Email tools work against whichever email provider the account uses (Gmail or Outlook). The filter tools and `poll_emails`' label options are Gmail only; on Outlook they return a "not supported" error.
 
 ### Batch limits
 

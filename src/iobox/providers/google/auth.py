@@ -20,9 +20,13 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
+import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
@@ -30,8 +34,8 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
-from iobox.auth_policy import require_interactive_auth
-from iobox.modes import SCOPE_IMPLIES
+from iobox.auth_policy import ConsentOptions, consent_options, require_interactive_auth
+from iobox.modes import OPTIONAL_SCOPES, SCOPE_IMPLIES
 from iobox.providers.token_store import (
     FilesystemTokenStore,
     TokenStore,
@@ -61,6 +65,11 @@ class GoogleAuth:
             Defaults to the iobox home (``~/.iobox`` or ``$IOBOX_HOME``).
         tier: Token-file tier — ``"readonly"`` or ``"standard"``.  Determines
             the filename ``token_{tier}.json``.  Defaults to ``"readonly"``.
+        optional_scopes: Scopes requested at consent that a saved token may
+            lack and still be used (default :data:`iobox.modes.OPTIONAL_SCOPES`).
+            Operations needing one check :meth:`has_scope`. Pass an empty set
+            to insist on every scope (``iobox space login`` does, so a sign-in
+            picks up scopes added since the token was granted).
     """
 
     def __init__(
@@ -70,12 +79,16 @@ class GoogleAuth:
         credentials_dir: str | None = None,
         tier: str = "readonly",
         token_store: TokenStore | None = None,
+        optional_scopes: Iterable[str] | None = None,
     ) -> None:
         from iobox.space_config import validate_account
 
         # The account names a directory under tokens/; reject path-like values.
         self.account = validate_account(account)
         self.scopes: list[str] = scopes or []
+        self.optional_scopes: frozenset[str] = (
+            OPTIONAL_SCOPES if optional_scopes is None else frozenset(optional_scopes)
+        )
         self.tier = tier
         import iobox.space_config as sc
 
@@ -143,12 +156,13 @@ class GoogleAuth:
                 continue
             logger.info("Loading existing credentials for account=%s tier=%s", self.account, tier)
             granted = _token_scopes(token_info)
-            if granted is not None and not _scopes_cover(granted, self.scopes):
+            required = [s for s in self.scopes if s not in self.optional_scopes]
+            if granted is not None and not _scopes_cover(granted, required):
                 logger.warning(
                     "Stored token for account=%s tier=%s lacks scopes %s; re-authorising",
                     self.account,
                     tier,
-                    sorted(set(self.scopes) - _expand_scopes(granted)),
+                    sorted(set(required) - _expand_scopes(granted)),
                 )
                 continue
             # Keep the token's own granted scopes when it records them; fall
@@ -195,6 +209,20 @@ class GoogleAuth:
         self._credentials = creds
         return creds
 
+    def granted_scopes(self) -> set[str] | None:
+        """Scopes the loaded token was granted (with implied ones); None if unrecorded."""
+        creds = self.get_credentials()
+        raw = getattr(creds, "granted_scopes", None) or creds.scopes
+        if not raw:
+            return None
+        return _expand_scopes(set(raw))
+
+    def has_scope(self, scope: str) -> bool:
+        """Whether the saved sign-in includes *scope*. Unknown grants count as yes;
+        the API then reports a missing permission itself."""
+        granted = self.granted_scopes()
+        return granted is None or scope in granted
+
     def _with_current_client_secret(self, token_info: dict[str, Any]) -> dict[str, Any]:
         """Use the client secret from :attr:`credentials_file` when it is for the same client.
 
@@ -237,8 +265,7 @@ class GoogleAuth:
         require_interactive_auth(self.account)
         logger.info(f"Initiating OAuth flow with credentials from {creds_file}")
         flow = InstalledAppFlow.from_client_secrets_file(str(creds_file), self.scopes)
-        creds: Credentials = flow.run_local_server(port=0)
-        return creds
+        return _run_flow(flow, consent_options())
 
     def get_service(self, api: str, version: str) -> Any:
         """Return an authenticated ``googleapiclient`` service.
@@ -249,6 +276,77 @@ class GoogleAuth:
         """
         creds = self.get_credentials()
         return build(api, version, credentials=creds)
+
+
+# ── Consent flows ─────────────────────────────────────────────────────────────
+
+#: Redirect target for the paste-back flow. Nothing needs to listen there: the
+#: browser shows "can't connect", and the person copies the URL it was sent to.
+PASTE_REDIRECT_URI = "http://localhost:8085/"
+
+# ``prompt=consent`` makes Google return a refresh token on every sign-in,
+# including re-consent for an account that has signed in before.
+_AUTH_PARAMS: dict[str, str] = {"access_type": "offline", "prompt": "consent"}
+
+
+def _say(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _run_flow(flow: Any, opts: ConsentOptions) -> Credentials:
+    """Run the consent flow the way *opts* asks (see :class:`ConsentOptions`)."""
+    if opts.no_browser and opts.port is None:
+        return _paste_back_flow(flow)
+    if opts.port is not None:
+        host = socket.gethostname()
+        _say(
+            f"Waiting for the sign-in redirect on localhost:{opts.port}.\n"
+            f"From the machine with the browser, forward the port first:\n\n"
+            f"    ssh -N -L {opts.port}:localhost:{opts.port} {host}\n"
+        )
+    creds: Credentials = flow.run_local_server(
+        host="localhost",
+        port=opts.port or 0,
+        open_browser=not opts.no_browser,
+        authorization_prompt_message="Open this URL in a browser to sign in:\n\n    {url}\n",
+        **_AUTH_PARAMS,
+    )
+    return creds
+
+
+def _paste_back_flow(flow: Any) -> Credentials:
+    """Sign in with the browser on another machine: print a URL, read back the redirect."""
+    flow.redirect_uri = PASTE_REDIRECT_URI
+    url, state = flow.authorization_url(**_AUTH_PARAMS)
+    _say(
+        "Open this URL in a browser on any machine and sign in:\n\n"
+        f"    {url}\n\n"
+        f"Google then sends the browser to {PASTE_REDIRECT_URI}..., which will fail to load.\n"
+        "Copy the full address from the browser's address bar and paste it here."
+    )
+    response = input("Redirected URL: ").strip()
+    flow.fetch_token(code=_code_from_redirect(response, state))
+    creds: Credentials = flow.credentials
+    return creds
+
+
+def _code_from_redirect(response: str, state: str) -> str:
+    """Extract the authorisation code from a pasted redirect URL (or a bare code)."""
+    if not response:
+        raise ValueError("No redirect URL was pasted; sign-in cancelled.")
+    if "://" not in response and "code=" not in response:
+        return response  # a bare code
+    query = parse_qs(urlparse(response).query if "://" in response else response)
+    if "error" in query:
+        raise ValueError(f"Google refused the sign-in: {query['error'][0]}")
+    if query.get("state", [state])[0] != state:
+        raise ValueError(
+            "The pasted URL is from a different sign-in attempt (state mismatch); try again."
+        )
+    codes = query.get("code")
+    if not codes:
+        raise ValueError("The pasted URL has no authorisation code in it.")
+    return codes[0]
 
 
 def _read_client_secrets(path: Path) -> dict[str, Any] | None:

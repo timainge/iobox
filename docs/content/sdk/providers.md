@@ -75,8 +75,46 @@ Requires `pip install 'iobox[outlook]'` and `OUTLOOK_CLIENT_ID` in the environme
 | Send & drafts | `send_message(to, subject, body, cc, bcc, content_type, attachments)`, `forward_message(message_id, to, comment)`, `create_draft(…)`, `list_drafts()`, `send_draft(id)`, `delete_draft(id)` |
 | Organise | `mark_read`, `set_star`, `archive`, `trash`, `untrash`, `add_tag`, `remove_tag`, `list_tags`, `create_tag`, and `batch_*` variants |
 | Sync | `get_sync_state()`, `get_new_messages(sync_token)`, `get_new_messages_with_token(sync_token)` |
+| Filters (Gmail) | `preview_filter(criteria, days=90)`, `list_filters()`, `create_filter(criteria, action, *, apply_to_existing=False, days=90)`, `delete_filter(filter_id)` |
 
 Tags map to Gmail labels and Outlook categories.
+
+### Polling a label (Gmail)
+
+`GmailProvider.get_new_messages(...)` and `get_new_messages_with_token(...)` take keyword-only `history_types` (default `["messageAdded"]`) and `label` (a label *name*). With `history_types=["messageAdded", "labelAdded"]` and `label="gn/ingest"` they report messages that arrived with the label **and** existing messages that gained it later — labelled by hand, or by a filter run after the fact. Both return `None` when the token has expired; fall back to a search.
+
+```python
+ws = load_workspace()
+gmail = ws.get_email_provider("you-gmail")
+token = gmail.get_sync_state()
+...
+result = gmail.get_new_messages_with_token(
+    token, history_types=["messageAdded", "labelAdded"], label="gn/ingest"
+)
+if result is None:
+    ...  # expired: search "label:gn-ingest" and take a fresh get_sync_state()
+else:
+    message_ids, token = result
+```
+
+### Filters (Gmail)
+
+```python
+from iobox.providers import FilterAction, FilterCriteria, MissingScopeError
+
+criteria = FilterCriteria(from_addr="@public.digital OR @apolitical.co")
+gmail.preview_filter(criteria, days=180)   # senders, counts, sample subjects; headers only
+try:
+    gmail.create_filter(
+        criteria,
+        FilterAction(add_label="gn/ingest", remove_inbox=True),
+        apply_to_existing=True,             # also label matches from the last `days` days
+    )
+except MissingScopeError:
+    ...  # signed in before 0.8: run `iobox space login ACCOUNT` once
+```
+
+`create_filter` returns `{"id", "criteria", "action", "status": "created" | "exists", "applied_count"?}`; an identical existing filter is returned rather than duplicated. Outlook providers raise `NotImplementedError` for the filter methods.
 
 ## CalendarProvider
 

@@ -62,7 +62,15 @@ Workspace-only. The single-account mode (`CREDENTIALS_DIR` / `IOBOX_ACCOUNT` / `
 2. `iobox space create personal` then `iobox space add google you@gmail.com --email [--calendar --drive]` (signs in again; old `tokens/default/` files aren't reused).
 3. Replace commands and env vars using the tables above.
 
+**New — Gmail filters, label polling, sign-in over SSH**
+- **Gmail filters.** `iobox email filters preview|list|create|delete` and MCP `preview_filter`, `list_filters` (readonly), `create_filter`, `delete_filter` (standard). `preview` summarises recent matches by sender from headers only. `create` reuses an identical existing filter, and `--apply-existing` / `apply_to_existing=True` also labels current matches from the last `days` days. SDK: `FilterCriteria`, `FilterAction`, `EmailProvider.preview_filter/list_filters/create_filter/delete_filter` (Outlook: not supported).
+- **New scope for standard Google accounts: `gmail.settings.basic`.** It is requested at sign-in but not required to use a saved token, so existing sign-ins keep working. Only filter create/delete need it, and they stop with *"Re-consent needed for filters"* (`MissingScopeError`) until you run `iobox space login ACCOUNT` once. `space login` now asks for any scope the saved token lacks, keeping the ones already granted.
+- **Poll by label, including labels added later (upstream issue 5).** `GmailProvider.get_new_messages[_with_token](token, history_types=[...], label=NAME)` supports `"labelAdded"`, so mail labelled by hand or by a later filter run is reported; `get_new_messages_with_token` takes the new token from the history response. New `iobox email poll` and MCP `poll_emails` (readonly).
+- **Sign in from a headless machine.** `space add` / `space login` take `--no-browser` (print the URL, paste back the redirect; Microsoft uses a device code) and `--port N` (fixed redirect port plus the `ssh -L` line to forward it). `--no-browser` is the default inside an SSH session. Google sign-ins send `prompt=consent`, so every sign-in returns a refresh token.
+- `space login` / `logout` / `mode` / `remove` accept the account email as well as the number, id or slot.
+
 **Fixes**
+- Fresh installs crashed on import: `click` is now a declared dependency (Typer 0.29 dropped it) and `mcp` is pinned below 2 (2.x renamed `FastMCP`).
 - A rotated Google client secret no longer destroys saved tokens: refresh uses the secret from the current client file, and a rejected client keeps the token with a clear error.
 - Running a command could open several browser sign-ins at once (one per account) and save a token under the wrong account name.
 - `email draft list` crashed on Gmail (draft summaries lacked `message_id`).

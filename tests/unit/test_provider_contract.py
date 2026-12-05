@@ -203,9 +203,9 @@ class TestGmailReturnTypes:
         result = gmail_provider.list_tags()
         assert isinstance(result, dict)
 
-    @patch("iobox.providers.google._search.get_new_messages")
+    @patch("iobox.providers.google._search.get_message_changes")
     def test_get_new_messages_with_token_returns_tuple(self, mock_get_new, gmail_provider):
-        mock_get_new.return_value = ["m1", "m2"]
+        mock_get_new.return_value = (["m1", "m2"], None)
         with patch.object(type(gmail_provider), "get_profile", return_value={"historyId": "99999"}):
             result = gmail_provider.get_new_messages_with_token("12345")
         assert isinstance(result, tuple)
@@ -215,7 +215,7 @@ class TestGmailReturnTypes:
         assert message_ids == ["m1", "m2"]
         assert new_token == "99999"
 
-    @patch("iobox.providers.google._search.get_new_messages")
+    @patch("iobox.providers.google._search.get_message_changes")
     def test_get_new_messages_with_token_returns_none_on_expiry(self, mock_get_new, gmail_provider):
         mock_get_new.return_value = None
         result = gmail_provider.get_new_messages_with_token("expired-token")
