@@ -109,7 +109,7 @@ iobox space add SERVICE ACCOUNT [OPTIONS]
 | `ACCOUNT` | TEXT | *(required)* | Account email address |
 | `--email` | FLAG | | Enable email (Gmail / Outlook) |
 | `--calendar` | FLAG | | Enable calendar (Google Calendar / Outlook Calendar) |
-| `--drive` | FLAG | | Enable Google Drive. Rejected for `o365` |
+| `--drive` | FLAG | | Enable files: Google Drive (`google`) or OneDrive (`o365`) |
 | `--mode` | TEXT | `standard` | What iobox may do with this account: `readonly`, `standard`, or `dangerous` |
 | `--read` | FLAG | | Shorthand for `--mode readonly` |
 | `--no-browser` | FLAG | | Sign in from another machine — see [signing in over SSH](#signing-in-over-ssh) |

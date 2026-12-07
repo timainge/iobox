@@ -77,7 +77,7 @@ iobox normalises results across providers, but the underlying services differ. T
 ## OneDrive
 
 - `delete_file` sends items to the OneDrive recycle bin; `permanent=True` deletes permanently (Graph `permanentDelete`, available on OneDrive for Business and SharePoint only).
-- Not yet addable via `iobox space add` (`--drive` is rejected for `o365`). Add `"drive"` to an `o365` entry's `scopes` in the space TOML by hand, or use it through the [SDK](../sdk/providers.md#microsoft-365).
+- Added with `iobox space add o365 ACCOUNT --drive`.
 
 | Account mode | Scopes |
 |---|---|

@@ -220,7 +220,8 @@ class TestSpaceAdd:
         assert result.exit_code == 0
         assert "signed in" in result.output
 
-    def test_add_outlook_with_drive_fails(self) -> None:
+    def test_add_outlook_with_drive(self, mock_google_auth: Any) -> None:
+        """FU-21: OneDrive is addable like the other o365 services."""
         _invoke("space", "create", "personal")
         result = _invoke(
             "space",
@@ -230,8 +231,8 @@ class TestSpaceAdd:
             "--email",
             "--drive",
         )
-        assert result.exit_code != 0
-        assert "--drive" in result.output
+        assert result.exit_code == 0, result.output
+        assert "drive" in result.output
 
     def test_add_no_scopes_fails(self) -> None:
         _invoke("space", "create", "personal")

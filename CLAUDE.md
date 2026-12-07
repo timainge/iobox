@@ -189,7 +189,7 @@ For live testing against real accounts use a separate home, e.g. `IOBOX_HOME=~/k
 # Workspaces and accounts (always allowed)
 iobox space create personal
 iobox space add google you@gmail.com --email --calendar --drive --mode standard
-iobox space add o365 corp@company.com --email --calendar --read
+iobox space add o365 corp@company.com --email --calendar --drive --read
 iobox space list | status | use NAME
 iobox space mode N|SLUG dangerous
 iobox space login N|SLUG|EMAIL [--no-browser | --port 8765]   # with `space add`, the only commands that sign in

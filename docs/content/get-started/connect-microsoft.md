@@ -57,9 +57,6 @@ iobox prints a sign-in URL: open it in a browser, sign in, and paste back the ad
 iobox space login corp@company.com --no-browser
 ```
 
-!!! note
-    `--drive` is not yet accepted for `o365` sessions in `space add`, even though the `OneDriveProvider` exists and can be used from the [SDK](../sdk/providers.md).
-
 ## Differences from Google
 
 - **Outlook searches every folder** except Deleted Items and Junk (unless `--include-spam-trash`), the same as Gmail.

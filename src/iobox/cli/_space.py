@@ -323,7 +323,7 @@ def space_add(
     account: str = typer.Argument(..., help="Account email address"),
     email: bool = typer.Option(False, "--email", help="Enable email"),
     calendar: bool = typer.Option(False, "--calendar", help="Enable calendar"),
-    drive: bool = typer.Option(False, "--drive", help="Enable Google Drive files"),
+    drive: bool = typer.Option(False, "--drive", help="Enable files (Google Drive or OneDrive)"),
     mode: str = typer.Option(
         "standard",
         "--mode",
@@ -346,8 +346,6 @@ def space_add(
     scopes = [s for s, on in (("email", email), ("calendar", calendar), ("drive", drive)) if on]
     if not scopes:
         fail("Specify at least one of --email, --calendar, --drive.")
-    if drive and service == "o365":
-        fail("--drive is not yet supported for o365 accounts.")
 
     name = _target_space(ctx)
     config = _load_space_or_exit(name)

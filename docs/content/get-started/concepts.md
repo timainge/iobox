@@ -44,7 +44,7 @@ Each service session is signed in once, in your browser, when you add it (`iobox
 |---|---|---|
 | `email` | Gmail | Outlook |
 | `calendar` | Google Calendar | Outlook Calendar |
-| `drive` | Google Drive | OneDrive *(not yet available via `space add`)* |
+| `drive` | Google Drive | OneDrive |
 
 ## Slot
 

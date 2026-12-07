@@ -2,7 +2,7 @@
 
 Cloud files across the drive accounts in a workspace.
 
-Each account added with `--drive` contributes a file slot named `<slug>-drive` (`you@gmail.com` → `you-gmail-drive`). `iobox space add` only accepts `--drive` for Google, so drive slots are Google Drive in practice; a OneDrive slot exists only if `drive` is added to an `o365` entry in the space's TOML by hand.
+Each account added with `--drive` contributes a file slot named `<slug>-drive` (`you@gmail.com` → `you-gmail-drive`): Google Drive for `google` accounts, OneDrive for `o365` accounts.
 
 ## Subcommands
 
