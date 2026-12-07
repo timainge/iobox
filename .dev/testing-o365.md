@@ -48,7 +48,9 @@ pre-seeded email data. The right tool for a real live test suite.
 
 3. Add API permissions
    - API permissions → Add a permission → Microsoft Graph → Delegated
-   - Add: `Mail.ReadWrite`, `Mail.Send`
+   - Add: `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `Files.ReadWrite.All`
+     (readonly accounts request only `Mail.Read`, `Calendars.Read`, `Files.Read.All`)
+   - Authentication → Allow public client flows: **Yes** (needed for the device-code flow)
    - Click "Grant admin consent for [tenant]"
 
 4. Configure iobox
@@ -58,15 +60,18 @@ pre-seeded email data. The right tool for a real live test suite.
    # OUTLOOK_CLIENT_SECRET is optional for public-client (desktop) flows
    ```
 
-5. Authenticate using device-code flow (works in any terminal, no browser required):
+5. Add the account to a throwaway workspace and sign in. `--no-browser` uses the
+   device-code flow (works in any terminal; it is the default over SSH):
    ```bash
-   iobox --provider outlook auth-status
-   # Will prompt you to open a URL and enter a code
+   export IOBOX_HOME=~/o365-test.iobox
+   iobox space create o365-test
+   iobox space add o365 admin@youralias.onmicrosoft.com --email --calendar --drive --no-browser
+   iobox space status        # note the slot names, e.g. admin-outlook
    ```
 
 6. Verify with a search:
    ```bash
-   iobox --provider outlook search -q "from:megan@youralias.onmicrosoft.com" -m 5
+   iobox email search "from:megan@youralias.onmicrosoft.com" -n 5 --provider <slot>
    ```
    The sandbox tenant has pre-seeded emails from dummy users like Megan, Adele, etc.
 
@@ -95,8 +100,8 @@ import pytest
 
 @pytest.mark.vcr()
 def test_search_emails_from_filter():
-    provider = OutlookProvider()
-    provider.authenticate()
+    ws = load_workspace()                       # from iobox.workspace
+    provider = ws.slot("email", "<slot>").provider
     results = provider.search_emails(EmailQuery(from_addr="megan@contoso.com"))
     assert len(results) > 0
     assert all("@" in r["from_"] for r in results)
@@ -136,48 +141,55 @@ Useful for validating:
 
 ## Live test suite plan
 
-When you have a dev tenant, create `tests/live/test_outlook_live.py` mirroring
-the Gmail `run_tests.py` scenario structure. Suggested scenarios:
+`tests/live/run_tests.py` runs CLI scenarios against one email slot
+(`IOBOX_LIVE_SLOT`). It was written against Gmail; first try it as-is on the
+Outlook slot, then fix what is Gmail-specific (search syntax, indexing delays):
+
+```bash
+IOBOX_HOME=~/o365-test.iobox IOBOX_LIVE_SLOT=<slot> python tests/live/run_tests.py --read-only
+iobox space mode <slot> dangerous   # Section B sends mail
+IOBOX_HOME=~/o365-test.iobox IOBOX_LIVE_SLOT=<slot> python tests/live/run_tests.py
+IOBOX_HOME=~/o365-test.iobox IOBOX_LIVE_SLOT=<slot> python tests/live/cleanup.py
+```
+
+Scenarios to cover (all take `--provider <slot>`):
 
 | # | Scenario | Command |
 |---|----------|---------|
-| 1 | Auth status | `iobox --provider outlook auth-status` |
-| 2 | Search by sender | `iobox --provider outlook search -q "from:megan@..."` |
-| 3 | Search unread | `iobox --provider outlook search --is-unread` |
-| 4 | Search with label | `iobox --provider outlook search --label Work` |
-| 5 | Save single email | `iobox --provider outlook save --message-id <id>` |
-| 6 | Save by query | `iobox --provider outlook save -q "subject:Test" -o /tmp/out` |
-| 7 | Send email | `iobox --provider outlook send --to ... --subject ... --body ...` |
-| 8 | Forward email | `iobox --provider outlook forward --message-id <id> --to ...` |
-| 9 | Create draft | `iobox --provider outlook draft-create --to ... -s ... -b ...` |
-| 10 | List drafts | `iobox --provider outlook draft-list` |
-| 11 | Send draft | `iobox --provider outlook draft-send --draft-id <id>` |
-| 12 | Delete draft | `iobox --provider outlook draft-delete --draft-id <id>` |
-| 13 | Mark read | `iobox --provider outlook label --message-id <id> --mark-read` |
-| 14 | Star/flag | `iobox --provider outlook label --message-id <id> --star` |
-| 15 | Archive | `iobox --provider outlook label --message-id <id> --archive` |
-| 16 | Trash | `iobox --provider outlook trash --message-id <id>` |
-| 17 | Untrash | `iobox --provider outlook trash --message-id <id> --untrash` |
-| 18 | Add tag/category | `iobox --provider outlook label --message-id <id> --add Work` |
-| 19 | Remove tag | `iobox --provider outlook label --message-id <id> --remove Work` |
-| 20 | Sync state | programmatic — `provider.get_sync_state()` |
-| 21 | Delta sync | programmatic — `provider.get_new_messages(token)` |
+| 1 | Auth status | `iobox space status` |
+| 2 | Search by sender | `iobox email search "from:megan@..."` |
+| 3 | Search unread (KQL — confirm the syntax Graph accepts) | `iobox email search "isread:false"` |
+| 4 | Search by category (KQL — confirm) | `iobox email search "category:Work"` |
+| 5 | Save single email | `iobox email save <id> -o /tmp/out` |
+| 6 | Save by query | `iobox email save -q "subject:Test" -o /tmp/out` |
+| 7 | Save thread | `iobox email save --thread <conversation-id> -o /tmp/out` |
+| 8 | Send email | `iobox email send --to ... -s ... -b ...` |
+| 9 | Forward email | `iobox email forward <id> --to ...` |
+| 10 | Create draft (with a >3 MB attachment) | `iobox email draft create --to ... -s ... -b ... --attach big.pdf` |
+| 11 | List drafts | `iobox email draft list` |
+| 12 | Send draft | `iobox email draft send <draft-id>` |
+| 13 | Delete draft | `iobox email draft delete <draft-id>` |
+| 14 | Mark read / flag / archive | `iobox email label <id> --mark-read --star --archive` |
+| 15 | Add / remove category | `iobox email label <id> --add Work` / `--remove Work` |
+| 16 | Trash / untrash | `iobox email trash <id>` / `iobox email untrash <id>` |
+| 17 | Batch untrash only touches Deleted Items | `iobox email untrash -q "subject:Test" -y` |
+| 18 | Delta sync | `iobox email poll` then `iobox email poll --since <token>` |
+| 19 | Calendar | `iobox events list`, `create`, `rsvp`, `delete` |
+| 20 | OneDrive | `iobox files list`, `upload`, `mkdir`, `save`, `delete` |
+| 21 | Readonly scopes | `space add ... --read`; check a write is refused and the token has no `*.ReadWrite` |
 
-Key scenarios to prioritize (most likely to catch real bugs vs mocks):
-- **#4** (label filter) — will immediately reveal the `categories/any` OData bug
-- **#20–21** (delta sync) — live token lifecycle, 410-Gone in production
-- **#5–6** (save) — validates the full `EmailData → markdown_converter` pipeline
-  end-to-end including the `from_` / `from` key mismatch
+Most likely to catch real bugs vs mocks: #2–4 (KQL quoting, `$filter`/`$search`
+combination, `any()` filters), #7 and #12 (ImmutableId of conversations and of
+drafts after send), #10 (upload sessions), #17–18 (Deleted Items filter, delta
+410 recovery), #19 (`calendarView` ordering, RSVP), #20 (`permanentDelete`).
 
 ---
 
-## Known issues to verify with a live account
+## What to verify with a live tenant
 
-1. **Label filter silently dropped** — `_build_outlook_filter` line 205 does not
-   reassign `q` after adding the label condition. Scenario #4 will fail.
+The open list is **FU-15** in [issues.md](issues.md), plus every O365-* and
+FU-11..14 row marked "needs live-tenant verification". Earlier items in this
+file (label filter dropped, `from_` key, inbox-only search) are fixed.
 
-2. **`from_` key not passed to markdown_converter** — `EmailData` uses `from_`
-   but `convert_email_to_markdown` expects `from`. Scenario #5–6 will expose this.
-
-3. **Inbox-only search** — `search_emails` and `get_thread` only query inbox.
-   Emails in Sent, Drafts, Archive won't appear in results.
+When every scenario passes, record it in CHANGELOG and lift the version cap
+(see CLAUDE.md → Version Policy).

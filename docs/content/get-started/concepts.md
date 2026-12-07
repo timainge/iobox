@@ -76,7 +76,7 @@ iobox has two layers of protection against unintended changes, and an operation 
 | Mode | Allows | Example operations |
 |---|---|---|
 | `readonly` | Search, read, and save to disk | search, get, save, list |
-| `standard` *(default)* | Reversible writes | drafts, labels, untrash, create/update events, upload files, create folders |
+| `standard` *(default)* | Reversible writes | drafts, labels, untrash, Gmail filters, create/update events, RSVP, upload files, create folders |
 | `dangerous` | Outbound and destructive actions | send, forward, send a draft, trash, delete events, delete files |
 
 Modes are additive: `standard` includes everything in `readonly`, and `dangerous` includes everything in `standard`. Sending mail — including sending a draft — always needs `dangerous` on both layers: run with `--mode dangerous` (or `IOBOX_MODE=dangerous`) **and** give the account `dangerous` with `iobox space mode ACCOUNT dangerous`. `space` commands are allowed in every mode.

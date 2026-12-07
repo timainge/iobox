@@ -8,11 +8,13 @@ iobox normalises results across providers, but the underlying services differ. T
 - **Query syntax** is native [Gmail search](https://support.google.com/mail/answer/7190) (`from:`, `has:attachment`, `newer_than:7d`, `label:`, …).
 - **Labels** map to iobox tags. Nested labels use `/` (`Clients/Acme`).
 - Rate-limited batch fetches are retried automatically.
+- **Filters** (`email filters …`, SDK `preview_filter` / `list_filters` / `create_filter` / `delete_filter`) are Gmail-only. Creating and deleting need `gmail.settings.basic`; an account signed in before 0.8 gets *"Re-consent needed for filters"* (`MissingScopeError`) until `iobox space login ACCOUNT`.
+- **Incremental sync** (`get_new_messages[_with_token]`) uses the History API from a `historyId`. It reports new mail by default; with `history_types=["messageAdded", "labelAdded"]` and `label=NAME` it also reports mail that gained the label later (`iobox email poll --label NAME --label-added`).
 
 | Account mode | Scopes |
 |---|---|
 | `readonly` | `gmail.readonly` |
-| `standard` / `dangerous` | `gmail.modify`, `gmail.compose` |
+| `standard` / `dangerous` | `gmail.modify`, `gmail.compose`, `gmail.settings.basic` (optional — see filters above) |
 
 ## Google Calendar
 
@@ -51,6 +53,7 @@ iobox normalises results across providers, but the underlying services differ. T
 - **Query syntax** is Microsoft Graph `$search` (KQL). Structured filters (from, to, dates, attachments) use `$filter`; Graph can't combine `$search` with `$filter`/`$orderby`, so when both are needed unread/category filters and ordering are applied client-side.
 - **Message IDs are ImmutableIds** (`Prefer: IdType="ImmutableId"` on every Graph request), stable across folder moves.
 - **Categories** map to iobox tags.
+- **Mail filters (inbox rules) are not supported**; the filter methods raise `NotImplementedError`.
 - **Bulk operations** (mark read, archive, trash, tag) use Graph `$batch`. Throttled items (HTTP 429) are retried up to 3 times, honouring `Retry-After` (capped at 30 s); items that still fail are reported together after the whole batch has run.
 - **Incremental sync** (SDK `get_sync_state()` / `get_new_messages()`) uses a Graph delta link on the Inbox; an expired delta link triggers a full re-sync. `iobox email save --sync` uses the provider-neutral query window instead.
 - **Attachments** on new drafts and sent messages: small files go in the create request; once they total more than 3 MB the rest are added to the saved draft, files over 3 MB through a chunked upload session. Sending always saves a draft first and then sends it.

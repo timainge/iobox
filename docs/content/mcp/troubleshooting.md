@@ -38,7 +38,7 @@ tail -n 20 -f ~/Library/Logs/Claude/mcp*.log
 | `"'X' is a standard account, but send_email needs dangerous. Run iobox space mode … dangerous to allow it."` | The account's own mode is lower than the tool needs | Run the suggested `iobox space mode REF MODE` in a terminal. Moving off `readonly` also needs `iobox space login REF` |
 | `"Workspace 'X' has no calendar accounts configured."` | No account in the workspace has that service enabled | `iobox space remove N` and `iobox space add … --calendar` (or `--drive`) |
 | `"... is outside the iobox MCP root"` | A path argument points outside `IOBOX_MCP_ROOT` | Use a path inside the root (default `~/iobox`), or change it — see [file access root](configuration.md#file-access-root) |
-| Server keeps restarting | Crashing on startup | Check `mcp-server-iobox.log` for the traceback |
+| Server keeps restarting | Crashing on startup — e.g. `IOBOX_MODE` isn't `readonly`, `standard` or `dangerous`, or the `mcp` extra isn't installed | Check `mcp-server-iobox.log` for the traceback |
 
 ## Sign-in can't run inside the host
 

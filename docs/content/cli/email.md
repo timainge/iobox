@@ -369,8 +369,10 @@ iobox email filters delete FILTER_ID [--provider SLOT]
 | `--mark-read` | Mark it read |
 | `--never-spam` | Never send it to spam |
 
-- **`preview`** runs the filter's search over the last `--days` (default `90`) and lists each sender with a count, display names and up to three sample subjects and dates. It reads message headers only, never bodies, and works in `readonly` mode.
-- **`create`** returns the existing filter when an identical one is already there, rather than adding a duplicate. Gmail filters only touch new mail; `--apply-existing` also adds `--label` to matching mail from the last `--days` days (up to 5,000 messages). Only the label is applied to existing mail, not the other actions.
+- **`preview`** runs the filter's search over the last `-d/--days` (default `90`) and lists each sender with a count, display names and up to three sample subjects and dates. It reads message headers only, never bodies, and works in `readonly` mode.
+Every command that takes criteria needs at least one of them; `create` also needs at least one action.
+
+- **`create`** returns the existing filter when an identical one is already there, rather than adding a duplicate. Gmail filters only touch new mail; `--apply-existing` (which needs `--label`) also adds `--label` to matching mail from the last `-d/--days` days (default `90`, up to 5,000 messages). Only the label is applied to existing mail, not the other actions.
 - **`delete`** removes the filter; mail it already labelled keeps its labels.
 
 Creating and deleting filters needs Gmail's `gmail.settings.basic` permission. Accounts signed in before iobox 0.8 don't have it: `create` and `delete` stop with *"Re-consent needed for filters"*. Run `iobox space login ACCOUNT` once; the new sign-in keeps every permission the account already had. Reading (`preview`, `list`) works without it.
@@ -387,7 +389,7 @@ iobox email filters delete ANe1BmhPZ6sE3l8kz9yZw
 Query: from:(@public.digital OR @apolitical.co)
 14 message(s) in the last 180 days from 2 sender(s) on you-gmail:
 
-    9  hello@public.digital (Public Digital)
+     9  hello@public.digital (Public Digital)
         2026-11-28 09:02  Public Digital weekly: service design at scale
         2026-11-21 09:01  Public Digital weekly: what we learned in 2026
         2026-11-14 09:00  Public Digital weekly: platforms

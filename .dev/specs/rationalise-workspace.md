@@ -1,6 +1,6 @@
 # Rationalise on the workspace model
 
-Status: implemented on branch `rationalise-workspace` (2026-11-21). Decisions: `email` group, keep `--provider`, keep the global mode as a ceiling, no deprecation window.
+Status: implemented and merged to `main`; shipped in 0.8.0 (2026-11-21). Decisions: `email` group, keep `--provider`, keep the global mode as a ceiling, no deprecation window.
 
 Deviations from the plan below:
 - No `paths.py` / `auth/common.py`: `space_config` already owned the home paths, so `IOBOX_HOME`, the client-secrets path and the token-file list live there; tier mapping is `modes.tier_for_mode`; O365 token files reuse `token_store`'s private-file helpers.

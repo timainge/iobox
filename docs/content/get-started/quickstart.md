@@ -14,7 +14,7 @@ iobox space create personal
 iobox space add google you@gmail.com --email --calendar --drive --read
 ```
 
-A browser window opens for Google consent. When it's done:
+A browser window opens for Google consent (over SSH, iobox prints a URL instead — see [Signing in over SSH](connect-google.md#signing-in-over-ssh-or-without-a-browser)). When it's done:
 
 ```bash
 iobox space status
@@ -82,6 +82,7 @@ Each file has YAML frontmatter and a Markdown body:
 
 ```markdown
 ---
+attachments: []
 date: Mon, 05 Jan 2026 09:00:00 +0000
 from: newsletter@example.com
 labels:

@@ -263,7 +263,7 @@ def save_file(
     provider: str | None = None,
     workspace: str | None = None,
 ) -> dict:
-    """Save a file's metadata and extracted text as a Markdown file.
+    """Save a file's metadata as a Markdown file (use get_file_content for the text).
 
     Args:
         file_id: File ID.

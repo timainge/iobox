@@ -1,6 +1,6 @@
 # Spec: Indexed workspace search
 
-- **Status:** proposed — not started
+- **Status:** proposed — not started (still true at 0.8.0, 2026-12-07)
 - **Written:** 2026-10-31
 - **Replaces:** the half-built semantic search in `processing/embed.py` + MCP `semantic_search_workspace` (see [Current state](#current-state))
 

@@ -81,9 +81,11 @@ Tags map to Gmail labels and Outlook categories.
 
 ### Polling a label (Gmail)
 
-`GmailProvider.get_new_messages(...)` and `get_new_messages_with_token(...)` take keyword-only `history_types` (default `["messageAdded"]`) and `label` (a label *name*). With `history_types=["messageAdded", "labelAdded"]` and `label="gn/ingest"` they report messages that arrived with the label **and** existing messages that gained it later — labelled by hand, or by a filter run after the fact. Both return `None` when the token has expired; fall back to a search.
+`GmailProvider.get_new_messages(...)` and `get_new_messages_with_token(...)` take keyword-only `history_types` (default `["messageAdded"]`) and `label` (a label *name*). With `history_types=["messageAdded", "labelAdded"]` and `label="gn/ingest"` they report messages that arrived with the label **and** existing messages that gained it later — labelled by hand, or by a filter run after the fact. Both return `None` when the token has expired; fall back to a search. These keywords are Gmail-only (`GmailProvider.SUPPORTS_HISTORY_FILTERS` is `True`); `OutlookProvider`'s sync methods take just the token.
 
 ```python
+from iobox.workspace import load_workspace
+
 ws = load_workspace()
 gmail = ws.get_email_provider("you-gmail")
 token = gmail.get_sync_state()
@@ -114,7 +116,7 @@ except MissingScopeError:
     ...  # signed in before 0.8: run `iobox space login ACCOUNT` once
 ```
 
-`create_filter` returns `{"id", "criteria", "action", "status": "created" | "exists", "applied_count"?}`; an identical existing filter is returned rather than duplicated. Outlook providers raise `NotImplementedError` for the filter methods.
+`create_filter` returns `{"id", "criteria", "action", "status": "created" | "exists", "applied_count"?}`; an identical existing filter is returned rather than duplicated. `delete_filter(filter_id)` returns `{"id", "status": "deleted"}`. `preview_filter` and `list_filters` work with any token; `create_filter` and `delete_filter` need the optional `gmail.settings.basic` scope and raise `MissingScopeError` (a `PermissionError`) when the saved sign-in lacks it. Outlook providers raise `NotImplementedError` for the filter methods.
 
 ## CalendarProvider
 

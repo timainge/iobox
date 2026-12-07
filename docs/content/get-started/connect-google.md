@@ -32,21 +32,23 @@ iobox space create personal
 iobox space add google you@gmail.com --email --calendar --drive --read
 ```
 
-Your browser opens for consent. After you approve, iobox checks that the account you signed in with matches the email you passed — a mismatch is rejected and the token discarded. This is the only time iobox opens a browser; afterwards every command and the MCP server use the saved token.
+Your browser opens for consent (on a machine without one, see [Signing in over SSH](#signing-in-over-ssh-or-without-a-browser)). After you approve, iobox checks that the account you signed in with matches the email you passed — a mismatch is rejected and the token discarded. Only `space add` and `space login` sign in; afterwards every command and the MCP server use the saved token.
 
 Choose services and a mode up front:
 
 | Flag | Enables | `readonly` scope | `standard` / `dangerous` scopes |
 |---|---|---|---|
-| `--email` | Gmail | `gmail.readonly` | `gmail.modify`, `gmail.compose` |
+| `--email` | Gmail | `gmail.readonly` | `gmail.modify`, `gmail.compose`, `gmail.settings.basic` |
 | `--calendar` | Google Calendar | `calendar.readonly` | `calendar` |
 | `--drive` | Google Drive | `drive.readonly` | `drive` |
 
 | Mode flag | Allows |
 |---|---|
 | `--read` (same as `--mode readonly`) | Search, read, and save only |
-| `--mode standard` *(default)* | + drafts, labels, untrash, calendar writes, uploads |
+| `--mode standard` *(default)* | + drafts, labels, untrash, Gmail filters, calendar writes, uploads |
 | `--mode dangerous` | + sending mail, forwarding, trashing, deleting events and files |
+
+`gmail.settings.basic` (creating and deleting Gmail filters) is requested at sign-in but not required to use a saved token, so accounts signed in before iobox 0.8 keep working. `email filters create|delete` stop with *"Re-consent needed for filters"* until you run `iobox space login ACCOUNT` once.
 
 Change the mode later with `iobox space mode`:
 
@@ -85,7 +87,7 @@ Add more accounts the same way — each gets its own token under `~/.iobox/token
 
 | Command | Effect |
 |---|---|
-| `iobox space login N` | Sign in again to account `N` (by number, id, or slug) |
+| `iobox space login N` | Sign in again to account `N` (by number, id, slug, or email); also requests any scope the saved token lacks |
 | `iobox space logout N` | Delete the saved token, keep the account in the workspace |
 | `iobox space mode N MODE` | Change what iobox may do with the account |
 | `iobox space remove N` | Remove the account from the workspace |
@@ -93,6 +95,24 @@ Add more accounts the same way — each gets its own token under `~/.iobox/token
 Read-only and read-write tokens are stored separately (`token_readonly.json`, `token_standard.json`), so switching modes never destroys an existing token. A broader token is accepted for a `readonly` account. `standard` and `dangerous` share `token_standard.json`.
 
 If a token expires or is revoked, commands fail with a message to run `iobox space login N`.
+
+Every Google sign-in asks for consent (`prompt=consent`), so it always returns a refresh token.
+
+## Signing in over SSH or without a browser
+
+`space add` and `space login` take two options for machines where a browser can't reach iobox's local redirect:
+
+| Option | How it works |
+|---|---|
+| `--no-browser` | iobox prints the sign-in URL. Open it in a browser on any machine and sign in; Google then redirects to `http://localhost:8085/…`, which fails to load. Copy the full address from the address bar and paste it back at the `Redirected URL:` prompt. |
+| `--port N` | iobox waits for the redirect on `localhost:N` (1024–65535) and prints the `ssh -N -L N:localhost:N HOST` command to forward that port from the machine with the browser. |
+
+```bash
+iobox space login you@gmail.com --no-browser
+iobox space login you@gmail.com --port 8765
+```
+
+Inside an SSH session (`SSH_CONNECTION` or `SSH_TTY` set), `--no-browser` is the default unless you pass `--port`.
 
 ## Alternatives not supported
 

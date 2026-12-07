@@ -22,7 +22,7 @@ A space is a named config at `~/.iobox/workspaces/NAME.toml` listing service ses
 
 `status`, `add`, `mode`, `login`, `logout`, and `remove` act on the active space, or on the one named with the global `--space/-w` (`iobox -w work space status`).
 
-`REF` arguments identify an account by its number, id, or slug, as shown by `status`.
+`REF` arguments identify an account by its number, id, slot name (slug), or email address, as shown by `status`. If the same email address is in the space more than once (e.g. as `google` and `o365`), give the number.
 
 ---
 
@@ -113,7 +113,7 @@ iobox space add SERVICE ACCOUNT [OPTIONS]
 | `--mode` | TEXT | `standard` | What iobox may do with this account: `readonly`, `standard`, or `dangerous` |
 | `--read` | FLAG | | Shorthand for `--mode readonly` |
 | `--no-browser` | FLAG | | Sign in from another machine — see [signing in over SSH](#signing-in-over-ssh) |
-| `--port` | INT | | Catch the Google redirect on this fixed port, for an SSH tunnel |
+| `--port` | INT | | Catch the Google redirect on this fixed port (1024–65535), for an SSH tunnel |
 
 At least one of `--email`, `--calendar`, `--drive` is required. A `readonly` account is given read-only OAuth scopes; `standard` and `dangerous` accounts get read-write scopes. `dangerous` additionally allows sending mail and deleting — see [access modes](index.md#access-modes).
 
@@ -175,7 +175,7 @@ This needs a new sign-in with different permissions: `iobox space login 1`
 Sign in to an account again, with its existing services and mode. Use it when a token has expired or been revoked, after `logout`, after `mode` asks for it, or when a command reports that the saved sign-in lacks a permission (e.g. *"Re-consent needed for filters"*). The new sign-in asks for every permission the account's services and mode need, so nothing granted before is dropped.
 
 ```
-iobox space login REF [--no-browser | --port N]
+iobox space login REF [--no-browser] [--port N]
 ```
 
 `REF` is the account's number, id, slot name or email address.
@@ -197,7 +197,7 @@ ssh brisket
 iobox space login you@gmail.com            # SSH detected: prints the URL
 ```
 
-**Forward the redirect (`--port N`)** — iobox listens on a fixed port and prints the tunnel to open from the machine with the browser:
+**Forward the redirect (`--port N`, Google accounts)** — iobox listens on a fixed port (1024–65535) and prints the tunnel to open from the machine with the browser:
 
 ```bash
 iobox space login you@gmail.com --port 8765

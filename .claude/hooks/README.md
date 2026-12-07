@@ -1,5 +1,7 @@
 # Roadmap checker hook
 
+> **Status: inactive.** The hook is not registered in `.claude/settings.json`, and there are no `.dev/task-*.md` files for it to schedule. To use it again, add it as a `Stop` hook and create task files as described below.
+
 `roadmap-checker.py` is a Claude Code **Stop hook** that drives autonomous sequential implementation. When Claude finishes a session, the hook checks for the next unblocked task in `.dev/task-*.md` and injects it as a continuation prompt — blocking Claude from stopping until the full roadmap is done.
 
 ## How it works

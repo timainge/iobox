@@ -20,11 +20,15 @@ iobox follows [SemVer](https://semver.org/), but is **pre-1.0**, so:
    to a new top entry in `CHANGELOG.md` summarising what changed.
 2. **Run CI checks locally** to catch obvious problems before burning a tag:
    ```bash
-   ruff check src tests && ruff format --check src tests
-   pytest --cov=src --cov-fail-under=80
+   uv run ruff check src tests && uv run ruff format --check src tests
+   uv run mypy src/iobox/
+   uv run pytest --cov=src --cov-fail-under=80
+   make secrets   # gitleaks (needs the gitleaks binary), as CI's `secrets` job
    ```
-   CI installs `.[dev,outlook,mcp]` (and `uv sync` installs O365 and MCP as
-   dev dependencies), so the O365 and MCP tests run rather than skip.
+   CI (`ci.yml`) runs gitleaks, ruff, and pytest on Python 3.10–3.13; it does
+   not run mypy, but `make check` and the pre-commit hook do. CI installs
+   `.[dev,outlook,mcp]` (and `uv sync` installs O365 and MCP as dev
+   dependencies), so the O365 and MCP tests run rather than skip.
 3. **Land everything on `main`** — version bump, CHANGELOG, code. The release
    workflow runs `ci.yml` first via `needs: test`; if anything is broken on
    `main`, the publish step is skipped and the tag becomes a phantom.

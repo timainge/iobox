@@ -9,7 +9,7 @@ Every command works on a [workspace](../get-started/concepts.md#workspace): the 
 | Group | Commands | Operates on |
 |---|---|---|
 | **Workspaces** | [`space`](space.md) `create` · `list` · `use` · `status` · `add` · `mode` · `login` · `logout` · `remove` | `~/.iobox/workspaces/` |
-| **Email** | [`email`](email.md) `search` · `get` · `save` · `send` · `forward` · `label` · `trash` · `untrash` · `draft create/list/send/delete` | Email accounts |
+| **Email** | [`email`](email.md) `search` · `get` · `save` · `send` · `forward` · `label` · `trash` · `untrash` · `draft create/list/send/delete` · `poll` · `filters preview/list/create/delete` | Email accounts |
 | **Calendar** | [`events`](events.md) `list` · `get` · `save` · `create` · `delete` · `rsvp` | Calendar accounts |
 | **Files** | [`files`](files.md) `list` · `get` · `save` · `upload` · `delete` · `mkdir` | Drive accounts |
 | **Everything** | [`search`](search.md) | Email, calendar, and files at once |
@@ -65,8 +65,8 @@ Each command needs a minimum mode:
 
 | Mode | Commands |
 |---|---|
-| `readonly` | `search`, `version`, `email search/get/save`, `email draft list`, `events list/get/save`, `files list/get/save` |
-| `standard` | + `email label`, `email untrash`, `email draft create/delete`, `events create/rsvp`, `files upload/mkdir` |
+| `readonly` | `search`, `version`, `email search/get/save/poll`, `email draft list`, `email filters preview/list`, `events list/get/save`, `files list/get/save` |
+| `standard` | + `email label`, `email untrash`, `email draft create/delete`, `email filters create/delete`, `events create/rsvp`, `files upload/mkdir` |
 | `dangerous` | + `email send/forward/trash`, `email draft send`, `events delete`, `files delete` |
 
 `space` commands are allowed in every mode. Modes are additive: `standard` includes everything in `readonly`, and `dangerous` everything in `standard`.
@@ -102,7 +102,7 @@ The same option means the same thing on every command:
 | `-d`, `--days` | Days back to search (ignored when `--after` is given) |
 | `--after` | Start date, `YYYY-MM-DD` or `YYYY/MM/DD` |
 | `--before` | End date, `YYYY-MM-DD` or `YYYY/MM/DD`, **inclusive** |
-| `-q`, `--query` | Search text: the batch form of `email save/forward/label/trash/untrash`, and the text filter on `events list` |
+| `-q`, `--query` | Search text: the batch form of `email save/forward/label/trash/untrash`, the text filter on `events list`, and a Gmail query as `email filters` criteria |
 | `-o`, `--output` | Output directory (created if missing; default `.`) |
 | `-y`, `--yes` | Skip the confirmation prompt on destructive and batch commands |
 | `--provider` | Slot to use — see [above](#accounts-and-provider) |
@@ -111,7 +111,7 @@ IDs (message, draft, event, file) are positional arguments: `iobox email get MES
 
 ## Signing in
 
-Only [`iobox space add`](space.md#add) and [`iobox space login`](space.md#login) open a browser. Every other command uses saved tokens; if an account isn't signed in, or its token no longer works, the command fails with a message telling you to run `iobox space login`.
+Only [`iobox space add`](space.md#add) and [`iobox space login`](space.md#login) sign in — in a browser, or [over SSH](space.md#signing-in-over-ssh). Every other command uses saved tokens; if an account isn't signed in, or its token no longer works, the command fails with a message telling you to run `iobox space login`.
 
 ## Common recipes
 

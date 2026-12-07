@@ -36,12 +36,13 @@ result = download_email_attachments(
     data, "./emails", provider.download_attachment,
     attachment_filters=["pdf"],                     # optional; include_inline=False by default
 )
-# {"downloaded_count": ..., "errors": [...], ...}
+# {"downloaded_count": ..., "skipped_count": ..., "errors": [...],
+#  "saved": [{"filename", "path", "inline", "mime_type", "size"}, ...]}
 ```
 
 `download_email_attachments(email_data, output_dir, download_fn, attachment_filters=None, include_inline=False)` takes the provider's `download_attachment` method as `download_fn`, so it works for Gmail and Outlook alike.
 
-`convert_thread_to_markdown(messages)` renders a list of messages (from `get_thread`) as one document. HTML bodies are converted to Markdown; signature clutter is cleaned up.
+`convert_thread_to_markdown(messages)` renders a list of messages (from `get_thread`) as one document. HTML bodies are converted to Markdown, with trailing whitespace, runs of blank lines and empty image/link placeholders removed.
 
 Formats are described in [Output format](../reference/output-format.md).
 
@@ -69,7 +70,7 @@ The default model is a small, fast Claude model; pass `model=` to override.
 
 ## Semantic search
 
-Requires `pip install 'iobox[semantic]'`. Builds a local SQLite index per workspace (with `sqlite-vec` acceleration when available) under `~/.iobox`.
+Requires `pip install 'iobox[semantic]'` (installs `sqlite-vec` and `openai`). Builds a local SQLite index per workspace (with `sqlite-vec` acceleration when available) at `~/.iobox/indexes/WORKSPACE/index.db`.
 
 ```python
 from iobox.processing.embed import embed_resources, semantic_search, get_backend
@@ -86,8 +87,8 @@ hits = semantic_search("plans for the kitchen renovation", workspace="personal",
 | Backend | Model | Dimensions | Needs |
 |---|---|---|---|
 | `openai` *(default)* | `text-embedding-3-small` | 1536 | `OPENAI_API_KEY` |
-| `voyage` | `voyage-3-lite` | 512 | `VOYAGE_API_KEY` |
-| `local` | `all-MiniLM-L6-v2` | 384 | `sentence-transformers`, offline |
+| `voyage` | `voyage-3-lite` | 512 | `VOYAGE_API_KEY` and `pip install voyageai` |
+| `local` | `all-MiniLM-L6-v2` | 384 | `pip install sentence-transformers`; runs offline |
 
 Results are stubs (`id`, `resource_type`, `provider_id`, `score`) — fetch the full resource from its provider. `score` is cosine similarity clamped to 0–1 (higher is closer), and is the same whether or not `sqlite-vec` is installed. The MCP tool `semantic_search_workspace` queries the same index.
 

@@ -21,7 +21,7 @@ uv run pytest
 1. Fork the repo and create a branch from `main`
 2. Make your changes
 3. Add or update tests as needed
-4. Run the test suite and make sure everything passes
+4. Run `make check` (lint, type-check, tests) and make sure everything passes
 5. Open a pull request
 
 ## Reporting bugs

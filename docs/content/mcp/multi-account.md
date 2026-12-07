@@ -93,7 +93,7 @@ Each slot's `mode` limits what tools may do with it, on top of the server's `IOB
 
 ## Multiple workspaces
 
-Every tool also accepts `workspace="<name>"` to query a workspace other than the active one. `list_workspaces` shows what's available, and `set_active_workspace` (`standard` mode) switches the default.
+Every tool except `list_workspaces` and `set_active_workspace` also accepts `workspace="<name>"` to query a workspace other than the active one. `list_workspaces` shows what's available, and `set_active_workspace` (`standard` mode) switches the default.
 
 ## Prompts that exercise this well
 

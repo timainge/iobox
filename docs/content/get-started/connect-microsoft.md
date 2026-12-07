@@ -45,9 +45,17 @@ iobox space add o365 you@company.com --email --calendar --read
 iobox space status
 ```
 
-A browser sign-in opens. The token is stored at `~/.iobox/tokens/you@company.com/microsoft_token_readonly.txt` (`microsoft_token_standard.txt` for `standard` and `dangerous` accounts).
+iobox prints a sign-in URL: open it in a browser, sign in, and paste back the address the browser ends up on (`https://login.microsoftonline.com/common/oauth2/nativeclient?code=…`). iobox then checks that the account that signed in is the one you passed. The token is stored at `~/.iobox/tokens/you@company.com/microsoft_token_readonly.txt` (`microsoft_token_standard.txt` for `standard` and `dangerous` accounts).
 
 `--mode standard` (the default) or `--mode dangerous` requests the read-write permissions instead; change it later with `iobox space mode N MODE` and sign in again with `iobox space login N` when asked. Sending mail needs a `dangerous` account — see [access modes](concepts.md#access-modes).
+
+### Signing in over SSH or without a browser
+
+`--no-browser` on `space add` / `space login` uses the device-code flow instead: iobox prints a short code and a URL (`https://microsoft.com/devicelogin`); enter the code there from any device. It needs **Allow public client flows** (step 2) and always signs in as a public client, even if `OUTLOOK_CLIENT_SECRET` is set. Inside an SSH session it is the default. (`--port` only affects Google sign-ins.)
+
+```bash
+iobox space login corp@company.com --no-browser
+```
 
 !!! note
     `--drive` is not yet accepted for `o365` sessions in `space add`, even though the `OneDriveProvider` exists and can be used from the [SDK](../sdk/providers.md).

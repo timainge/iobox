@@ -63,6 +63,7 @@ src/iobox/providers/
                          # Type hierarchy: Resource, Email, Event, File, AttendeeInfo
                          # Query types: EmailQuery, EventQuery, FileQuery
   __init__.py            # type + ABC re-exports (no factory: Workspace.from_config builds providers)
+  token_store.py         # TokenStore protocol + FilesystemTokenStore (Google tokens); private-file helpers
 
   google/
     __init__.py
@@ -90,7 +91,7 @@ src/iobox/providers/
 
 ### Processing modules
 
-- **`src/iobox/processing/markdown.py`**: Unified resource→Markdown converter for Event, File, and Email types (`convert_event_to_markdown`, `convert_file_to_markdown`)
+- **`src/iobox/processing/markdown.py`**: Unified resource→Markdown converter for Event, File, and Email types (`convert_resource_to_markdown`, `convert_event_to_markdown`, `convert_file_to_markdown`, `convert_message_to_markdown`)
 - **`src/iobox/processing/markdown_converter.py`**: Email-specific Markdown conversion — HTML→Markdown, YAML frontmatter, thread formatting (`convert_email_to_markdown`, `convert_thread_to_markdown`)
 - **`src/iobox/processing/file_manager.py`**: Save resources to disk, dedup, attachment handling, `SyncState`
 - **`src/iobox/processing/batch_save.py`**: `save_emails_matching()` — query → save across slots with dedup and sync; shared by `iobox email save -q` and MCP `save_emails_by_query`
@@ -113,7 +114,7 @@ src/iobox/providers/
 - **CLI**: `typer`
 - **Content**: `html2text`, `PyYAML`
 - **MCP**: `mcp` (optional) — `pip install 'iobox[mcp]'`
-- **Config**: `python-dotenv`
+- **Config**: `python-dotenv`, `tomli-w` (space configs are TOML)
 
 ## Development Commands
 
@@ -130,7 +131,7 @@ make test        # unit + integration tests
 uv run pytest                          # all tests with coverage
 uv run pytest tests/unit
 uv run pytest tests/integration
-uv run pytest tests/unit/test_auth.py
+uv run pytest tests/unit/test_google_auth.py
 
 # Install
 uv sync
@@ -191,7 +192,7 @@ iobox space add google you@gmail.com --email --calendar --drive --mode standard
 iobox space add o365 corp@company.com --email --calendar --read
 iobox space list | status | use NAME
 iobox space mode N|SLUG dangerous
-iobox space login N|SLUG|EMAIL [--no-browser | --port 8765]   # the only commands that sign in
+iobox space login N|SLUG|EMAIL [--no-browser | --port 8765]   # with `space add`, the only commands that sign in
 iobox space logout N|SLUG
 iobox space remove N|SLUG
 
@@ -236,7 +237,7 @@ iobox version
 - **Live tests**: CLI scenarios against one real email account of a workspace (`tests/live/`)
 - **Isolation**: `tests/conftest.py` points `HOME` and every `IOBOX_HOME` path at a temp dir for each test and fails the run if the real `~/.iobox` changes
 - **Coverage**: HTML reports in `htmlcov/` via `pyproject.toml` config
-- **Fixtures**: Centralized mock responses in `tests/fixtures/mock_responses.py` and `tests/fixtures/mock_outlook_responses.py`
+- **Fixtures**: Centralized mock responses in `tests/fixtures/` (`mock_responses.py`, `mock_outlook_responses.py`, `mock_calendar_responses.py`, `mock_drive_responses.py`)
 - **Test grouping**: Prefer `class Test<Feature>` within test files — see `tests/unit/test_outlook_provider.py` as the canonical style
 
 ```bash
@@ -250,8 +251,8 @@ For Outlook live testing guidance (what mocks can't verify, M365 dev sandbox set
 ## File Output Format
 
 Emails saved as markdown files with:
-- YAML frontmatter: `from`, `to`, `cc`/`reply_to` (when present), `subject`, `date`, `message_id`, `labels`
+- YAML frontmatter: `message_id`, `thread_id`, `subject`, `from`, `to`, `cc`/`reply_to` (when present), `date`, `labels`, `saved_date`, `attachments` (`[]` when none)
 - Markdown-converted body
 - Attachments in `<output_dir>/attachments/{message_id}/` subdirectories
 
-`save_email` returns a manifest — `{markdown_path, attachments: [{filename, path, inline, mime_type, size}]}` — so callers don't have to walk the tree. Inline parts (signature logos, `cid:` images) are flagged `inline=True` on `AttachmentInfo` and **skipped by default** when downloading; pass `include_inline=True` to keep them.
+The MCP `save_email` tool returns a manifest — `{markdown_path, attachments: [{filename, path, inline, mime_type, size}]}` — so callers don't have to walk the tree. Inline parts (signature logos, `cid:` images) are flagged `inline=True` on `AttachmentInfo` and **skipped by default** when downloading; pass `include_inline=True` to keep them.

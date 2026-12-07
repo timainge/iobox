@@ -15,7 +15,7 @@ Always restart Claude Desktop fully after editing.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `IOBOX_MODE` | `standard` | Which tools are registered: `readonly`, `standard`, or `dangerous` |
+| `IOBOX_MODE` | `standard` | Which tools are registered: `readonly`, `standard`, or `dangerous`. Any other value stops the server at startup |
 | `IOBOX_HOME` | `~/.iobox` | Workspace configs, tokens, and the Google OAuth client |
 | `IOBOX_GOOGLE_CLIENT_SECRETS` | `$IOBOX_HOME/credentials.json` | Google OAuth client file. Only sign-in (`iobox space add/login`) reads it; tools refuse any path pointing at it |
 | `OUTLOOK_CLIENT_ID` | — | Required for Microsoft 365 accounts |
@@ -127,7 +127,7 @@ Run a read-only server for everyday use and a `dangerous` one that you enable on
 
 ## Without a workspace
 
-Every tool needs a workspace. If there is no `workspace` argument and no active workspace, every tool returns an error telling you to run `iobox space create NAME` and `iobox space add …`; there is no single-account fallback. Likewise, a `workspace` argument that names a missing workspace, or a workspace with no accounts of the kind a tool needs, is reported as `{"error": ...}`.
+Every tool except `list_workspaces` and `set_active_workspace` needs a workspace. If there is no `workspace` argument and no active workspace, those tools return an error telling you to run `iobox space create NAME` and `iobox space add …`; there is no single-account fallback. Likewise, a `workspace` argument that names a missing workspace, or a workspace with no accounts of the kind a tool needs, is reported as `{"error": ...}`.
 
 ## Sign-in
 

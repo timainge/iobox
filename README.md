@@ -10,7 +10,7 @@ Your email is in one place. Your calendar is in another. Your files are somewher
 
 **Iobox puts them in the same box.** One workspace fans out a single query across every account and service simultaneously — email, calendar events, and files — and returns clean Markdown. Use it from the CLI or wire it into Claude Desktop via MCP so your AI assistant can search your inbox directly.
 
-> **Status (v0.7.0):** Google providers (Gmail, Calendar, Drive) are live-tested. Microsoft 365 providers (Outlook, Calendar, OneDrive) are implemented and verified against the real python-o365 library, but not yet tested against a real tenant — expect rough edges and please open issues.
+> **Status (v0.8.0):** Google providers (Gmail, Calendar, Drive) are live-tested. Microsoft 365 providers (Outlook, Calendar, OneDrive) are implemented and verified against the real python-o365 library, but not yet tested against a real tenant — expect rough edges and please open issues.
 
 ## Why
 
@@ -24,12 +24,12 @@ Iobox covers the full read + write surface for email, calendar, and files across
 
 | Provider | Type | Read | Write |
 |---|---|---|---|
-| `GmailProvider` | Email | search, list, get, attachments | send, forward, draft, label, trash, sync |
-| `OutlookProvider` | Email | search, list, get, attachments | send, forward, draft, label, trash |
+| `GmailProvider` | Email | search, list, get, attachments, sync | send, forward, draft, label, trash, filters |
+| `OutlookProvider` | Email | search, list, get, attachments, sync | send, forward, draft, label, trash |
 | `GoogleCalendarProvider` | Calendar | list, get | create, update, delete, RSVP |
 | `OutlookCalendarProvider` | Calendar | list, get | create, update, delete, RSVP |
-| `GoogleDriveProvider` | Files | search, list, get, download | upload, delete, mkdir |
-| `OneDriveProvider` | Files | search, list, get, download | upload, delete, mkdir |
+| `GoogleDriveProvider` | Files | search, list, get, download | upload, update, delete, mkdir |
+| `OneDriveProvider` | Files | search, list, get, download | upload, update, delete, mkdir |
 
 ### Workspace layer
 
@@ -47,7 +47,7 @@ Iobox covers the full read + write surface for email, calendar, and files across
 ### Access modes
 
 - **readonly** — search and retrieve only; no writes
-- **standard** — adds drafts, labels, untrash, calendar and file writes
+- **standard** — adds drafts, labels, untrash, Gmail filters, calendar and file writes
 - **dangerous** — adds sending mail (including drafts), forwarding, and deleting (trash, events, files)
 
 Each account has its own mode, and the global `--mode` / `IOBOX_MODE` sets a ceiling: an operation runs only when both allow it.
@@ -198,7 +198,7 @@ iobox space status
 iobox space add google you@gmail.com --email --calendar --drive [--mode readonly|standard|dangerous]
 iobox space add o365 you@company.com --email --calendar --read
 iobox space mode 1 dangerous    # change what iobox may do with an account
-iobox space login 1             # sign in again (number, id or slot name)
+iobox space login 1             # sign in again (number, id, slot name or email)
 iobox space logout 1            # delete the saved token, keep the account
 iobox space remove 1            # remove the account from the workspace
 ```
@@ -211,10 +211,12 @@ Emails saved as Markdown with YAML frontmatter:
 ---
 date: Mon, 23 Mar 2026 10:00:00 +1100
 from: sender@example.com
-labels: [INBOX]
+labels:
+- INBOX
 message_id: 123456789abcdef
-saved_date: 2026-03-24T21:30:00.123456
+saved_date: '2026-03-24T21:30:00.123456'
 subject: Your Newsletter Subject
+thread_id: 123456789abcdef
 to: recipient@example.com
 ---
 

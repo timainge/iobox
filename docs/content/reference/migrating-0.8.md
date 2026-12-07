@@ -142,7 +142,7 @@ Update any prompts, allowlists, or host permission settings that name the old to
 
 | 0.7 | 0.8 |
 |---|---|
-| `iobox.providers.get_provider(name)` | Removed. Build providers with an auth object, or use `load_workspace().slot(kind, name).provider` |
+| `iobox.providers.get_provider(name)`, `iobox.accounts` | Removed. Build providers with an auth object, or use `load_workspace().slot(kind, name).provider` |
 | `GmailProvider()` with default auth | `GmailProvider(auth=GoogleAuth(account=…, …))` — every provider needs `auth=`, and `GoogleAuth` / `MicrosoftAuth` need `account` |
 | `OutlookCalendarProvider(account_email=…, credentials_dir=…, mode=…)` | `OutlookCalendarProvider(auth, mode)` |
 | `OneDriveProvider(account_email=…, credentials_dir=…, mode=…)` | `OneDriveProvider(auth, mode)` |
@@ -152,4 +152,11 @@ Update any prompts, allowlists, or host permission settings that name the old to
 | `ValueError` from workspace loading and slot lookup | `NoWorkspaceError`, `WorkspaceLoadError`, `SlotError`, `SlotModeError` — all `ValueError` subclasses |
 | `download_email_attachments(service, email_data, output_dir, …)` | `download_email_attachments(email_data, output_dir, download_fn, attachment_filters=None, include_inline=False)` |
 
+| `get_gmail_service`, `check_auth_status`, `get_gmail_profile`, `get_outlook_account`, `check_outlook_auth_status`, `modes.SCOPES_BY_MODE` | Removed, along with the `token.json` migration. Use `GoogleAuth` / `MicrosoftAuth` and `get_google_scopes()` / `get_microsoft_scopes()` |
+| Importing iobox loaded `.env` | Library modules no longer call `load_dotenv()`; only the CLI and MCP server load `.env` from the working directory. Load it yourself in scripts that rely on it |
+
 `GoogleAuth` and `MicrosoftAuth` default `credentials_dir` to the iobox home (`~/.iobox`), not the current directory. See [Workspace](../sdk/workspace.md) and [Providers](../sdk/providers.md).
+
+## New Google scope for filters
+
+0.8 adds Gmail filters (`iobox email filters …`, MCP `preview_filter` / `list_filters` / `create_filter` / `delete_filter`), and `standard`/`dangerous` Google accounts now also request `gmail.settings.basic`. Existing sign-ins keep working without it; only creating and deleting filters stop with *"Re-consent needed for filters"* until you run `iobox space login ACCOUNT` once.

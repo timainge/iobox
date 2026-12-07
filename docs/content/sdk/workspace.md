@@ -71,6 +71,7 @@ files  = ws.list_files(FileQuery(text="budget", max_results=20))
 | Method | Returns | Sorted by | Capped to |
 |---|---|---|---|
 | `search_emails(query, providers=None, tags=None)` | `list[EmailData]` | `date`, newest first | `query.max_results` |
+| `search_trash(query, providers=None)` | `list[EmailData]` | `date`, newest first | `query.max_results` — like `search_emails` with `in_trash=True` (for restoring) |
 | `list_events(query, providers=None, tags=None)` | `list[Event]` | `start`, chronological | `query.max_results` |
 | `list_files(query, providers=None, tags=None)` | `list[File]` | `modified_at`, newest first | `query.max_results` |
 | `search(text, types=None, max_results_per_type=10)` | `list[Resource]` | event start / file modified / email date, newest first | `max_results_per_type` per type |

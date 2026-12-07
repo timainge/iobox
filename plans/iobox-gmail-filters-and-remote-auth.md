@@ -1,9 +1,26 @@
 # Plan: Gmail filters, label-added sync, and sign-in on a headless machine
 
-**For:** an agent working in the iobox repo (`~/Projects/iobox`); copy this file to `plans/` there.
+**For:** an agent working in the iobox repo (`~/Projects/iobox`).
 **From:** the good-news project (`~/Projects/news`), which reads newsletters through iobox in readonly mode.
-**Status:** requirements, ready for an agent to plan and build. iobox's own CLAUDE.md, invariants and
-version policy apply; where this file disagrees with them, they win and this file should be updated.
+**Status:** built in 0.8.0 (commit `88a1e35`); live acceptance and the release tag are still open — see
+[Progress](#progress). iobox's own CLAUDE.md, invariants and version policy apply; where this file
+disagrees with them, they win and this file should be updated.
+
+## Progress
+
+| Item | State |
+|---|---|
+| R1 filters — provider (`google/_filters.py`), SDK (`FilterCriteria`, `FilterAction`), CLI `email filters`, MCP tools | done; Outlook raises "not supported" |
+| R1.2 scope — `gmail.settings.basic` as an *optional* standard scope (`modes.OPTIONAL_SCOPES`); `MissingScopeError` asks for `space login` | done (deviation: optional, so existing tokens keep loading) |
+| R1.3 preview (headers only, readonly) · R1.4 backfill (`--apply-existing`) · R1.6 idempotent create | done |
+| R2 `history_types` / `label` on `get_new_messages[_with_token]`; CLI `email poll`, MCP `poll_emails` | done |
+| R3 `--no-browser` (paste-back; device code for Microsoft), `--port` + printed `ssh -L` line; SSH sessions default to no-browser | done |
+| R3 check — readonly session uses a `token_standard.json` | done (`GoogleAuth` falls back to the standard tier) |
+| Unit tests, `make check` green | done (`test_gmail_filters`, `test_history_sync`, `test_headless_login`, MCP/CLI tests) |
+| Manual run on a real account (steps 1–5 below) | **not recorded** — no live scenarios for filters/poll in `tests/live/` |
+| `space login` completed on an SSH-only host | done 2026-12-07 (readonly tokens for good-news created over SSH) |
+| CHANGELOG entry | done (0.8.0 section still headed "Unreleased") |
+| Release tag good-news can pin | **open** — no `v0.8.0` tag yet |
 
 ## Why
 

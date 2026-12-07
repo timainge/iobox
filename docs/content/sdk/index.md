@@ -68,6 +68,17 @@ set_interactive_auth(False)    # missing/invalid tokens raise InteractiveAuthReq
 
 The CLI and MCP server do this themselves; only `iobox space add` / `space login` sign in.
 
+To sign in from code on a machine without a local browser, pass `ConsentOptions` — the same options as `--no-browser` / `--port` on the CLI:
+
+```python
+from iobox.auth_policy import ConsentOptions, set_interactive_auth
+
+set_interactive_auth(True, ConsentOptions(no_browser=True))   # print the URL; paste back the redirect (Google) or enter a device code (Microsoft)
+set_interactive_auth(True, ConsentOptions(port=8765))         # Google: catch the redirect on a fixed port you forward with ssh -L
+```
+
+Unlike the CLI, the SDK does not switch to `no_browser` automatically in an SSH session (`iobox.auth_policy.in_remote_session()` tells you if you're in one). For Microsoft, the device-code flow is chosen when the `MicrosoftAuth` is built (`MicrosoftAuth(..., device_code=True)`); without it, iobox prints the sign-in URL and asks you to paste back the URL you were redirected to.
+
 ## Next
 
 - [Workspace](workspace.md) — the fan-out API

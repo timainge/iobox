@@ -25,7 +25,7 @@ sequenceDiagram
     S-->>H: JSON
 ```
 
-The host launches `iobox-mcp` as a subprocess and talks to it over stdio. On each call the server loads the active workspace (or the one named in the tool's `workspace` argument) and uses the tokens the CLI saved — it never opens a browser. Without a workspace, every tool returns an error asking you to create one.
+The host launches `iobox-mcp` as a subprocess and talks to it over stdio. On each call the server loads the active workspace (or the one named in the tool's `workspace` argument) and uses the tokens the CLI saved — it never opens a browser. Without a workspace, every tool except `list_workspaces` and `set_active_workspace` returns an error asking you to create one.
 
 ## Set up Claude Desktop
 

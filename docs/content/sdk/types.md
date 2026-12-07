@@ -130,3 +130,28 @@ class FileQuery(ResourceQuery):
 ```
 
 Note that `EmailQuery.after` takes a `date`, while `EventQuery`/`FileQuery` take ISO strings.
+
+### FilterCriteria and FilterAction
+
+Used by the Gmail filter methods (`preview_filter`, `create_filter` — see [Providers](providers.md#filters-gmail)):
+
+```python
+@dataclass
+class FilterCriteria:              # at least one field is needed
+    from_addr: str | None = None   # Gmail filter syntax: "a@x.com OR @y.org"
+    to_addr: str | None = None
+    subject: str | None = None
+    query: str | None = None       # native search query
+    has_attachment: bool = False
+
+@dataclass
+class FilterAction:                # at least one action is needed
+    add_label: str | None = None   # label name; created if missing
+    remove_inbox: bool = False     # skip the inbox (archive)
+    mark_read: bool = False
+    never_spam: bool = False
+```
+
+## Errors
+
+`MissingScopeError` (a `PermissionError`) is raised when an account's saved sign-in lacks a permission the operation needs — currently `gmail.settings.basic` for creating or deleting Gmail filters. Run `iobox space login ACCOUNT` once to fix it.
