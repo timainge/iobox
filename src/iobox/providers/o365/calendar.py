@@ -81,6 +81,15 @@ def _enum_value(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
 
+
+def _is_date_only(value: object) -> bool:
+    """True for a ``date`` or a ``YYYY-MM-DD`` string (no time part)."""
+    if isinstance(value, datetime):
+        return False
+    if isinstance(value, date):
+        return True
+    return isinstance(value, str) and len(value.strip()) == 10
+
 class OutlookCalendarProvider(CalendarProvider):
     """CalendarProvider for Microsoft 365 via python-o365."""
 
@@ -182,7 +191,7 @@ class OutlookCalendarProvider(CalendarProvider):
         """Return events (recurring occurrences expanded) ordered by start.
 
         Uses Graph ``calendarView`` on the default calendar, which needs a
-        window: ``after`` defaults to now and ``before`` to one year after
+        window. A date-only ``before`` includes that day. ``after`` defaults to now and ``before`` to one year after
         ``after`` (or ``before`` minus one year when only ``before`` is set).
         Graph events have no ``$search``, so ``query.text`` is matched
         client-side against subject, body, location and organizer.
@@ -193,6 +202,8 @@ class OutlookCalendarProvider(CalendarProvider):
 
         start = self._to_local_dt(query.after, protocol) if query.after else None
         end = self._to_local_dt(query.before, protocol) if query.before else None
+        if end is not None and _is_date_only(query.before):
+            end += timedelta(days=1)  # a date-only ``before`` is inclusive, as on Google
         if start is None and end is None:
             start = datetime.now(tz=protocol.timezone)
         if start is None:

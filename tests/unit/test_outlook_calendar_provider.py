@@ -59,7 +59,9 @@ class TestListEvents:
         assert [e["title"] for e in events] == ["Team standup"]
         call = p.graph.last("GET", CAL_VIEW)
         assert call.params["startDateTime"].startswith("2026-03-01T00:00:00")
-        assert call.params["endDateTime"].startswith("2026-04-01T00:00:00")
+        # A date-only ``before`` is inclusive (FU-20): the window ends at the
+        # start of the next day.
+        assert call.params["endDateTime"].startswith("2026-04-02T00:00:00")
         assert call.params["$top"] == 5
         assert call.params["$orderby"] == "start/dateTime"
 
@@ -77,7 +79,14 @@ class TestListEvents:
         p = make_calendar_provider([])
         p.list_events(EventQuery(before="2026-06-01"))
         params = p.graph.last("GET", CAL_VIEW).params
-        assert params["startDateTime"].startswith("2025-06-01")
+        assert params["startDateTime"].startswith("2025-06-02")
+        assert params["endDateTime"].startswith("2026-06-02")
+
+    def test_datetime_before_is_kept_exactly(self) -> None:
+        p = make_calendar_provider([])
+        p.list_events(EventQuery(after="2026-03-01", before="2026-04-01T15:30:00"))
+        params = p.graph.last("GET", CAL_VIEW).params
+        assert params["endDateTime"].startswith("2026-04-01T15:30:00")
 
     def test_text_is_filtered_client_side(self) -> None:
         """Graph events have no $search and Schedule.search_events does not exist."""
