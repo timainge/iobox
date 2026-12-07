@@ -191,8 +191,9 @@ class OutlookCalendarProvider(CalendarProvider):
         """Return events (recurring occurrences expanded) ordered by start.
 
         Uses Graph ``calendarView`` on the default calendar, which needs a
-        window. A date-only ``before`` includes that day. ``after`` defaults to now and ``before`` to one year after
+        window: ``after`` defaults to now and ``before`` to one year after
         ``after`` (or ``before`` minus one year when only ``before`` is set).
+        A date-only ``before`` includes that day.
         Graph events have no ``$search``, so ``query.text`` is matched
         client-side against subject, body, location and organizer.
         """

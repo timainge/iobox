@@ -129,18 +129,12 @@ check_untyped_defs = false
 no_implicit_reexport = false
 
 [dependency-groups]
-docs = [
-    "mkdocs>=1.6,<2",
-    "mkdocs-shadcn==0.10.2",  # newer releases break docs/overrides (see FU-17)
-]
-
-[tool.uv]
-dev-dependencies = [
+dev = [
     "pytest",
     "pytest-cov",
     "pytest-mock",
     "mypy",
-    "ruff",
+    "ruff==0.15.9",  # same as CI and pre-commit
     "types-PyYAML",
     "types-python-dateutil",
     "pre-commit>=4.5.1",
@@ -151,4 +145,8 @@ dev-dependencies = [
     # Also the `outlook` extra; installed for development so the O365 provider
     # tests (which drive the real python-o365 classes) run instead of skipping.
     "O365>=2.1.8",
+]
+docs = [
+    "mkdocs>=1.6,<2",
+    "mkdocs-shadcn==0.10.2",  # newer releases break docs/overrides (see FU-17)
 ]
