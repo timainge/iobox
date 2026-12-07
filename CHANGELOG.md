@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.8.0)
+## 0.8.0
 
 Workspace-only. The single-account mode (`CREDENTIALS_DIR` / `IOBOX_ACCOUNT` / `IOBOX_PROVIDER`, top-level email commands, MCP fallback to one Gmail account) is gone: every CLI command and MCP tool acts on a workspace, and all state lives in one place. See `docs/content/reference/migrating-0.8.md`.
 
@@ -68,8 +68,10 @@ Workspace-only. The single-account mode (`CREDENTIALS_DIR` / `IOBOX_ACCOUNT` / `
 - **Poll by label, including labels added later (upstream issue 5).** `GmailProvider.get_new_messages[_with_token](token, history_types=[...], label=NAME)` supports `"labelAdded"`, so mail labelled by hand or by a later filter run is reported; `get_new_messages_with_token` takes the new token from the history response. New `iobox email poll` and MCP `poll_emails` (readonly).
 - **Sign in from a headless machine.** `space add` / `space login` take `--no-browser` (print the URL, paste back the redirect; Microsoft uses a device code) and `--port N` (fixed redirect port plus the `ssh -L` line to forward it). `--no-browser` is the default inside an SSH session. Google sign-ins send `prompt=consent`, so every sign-in returns a refresh token.
 - `space login` / `logout` / `mode` / `remove` accept the account email as well as the number, id or slot.
+- `space add o365 ACCOUNT --drive` adds OneDrive (it used to be refused).
 
 **Fixes**
+- Outlook calendar listing left out the `--before` day; a date-only `before` is now inclusive, as on Google.
 - Fresh installs crashed on import: `click` is now a declared dependency (Typer 0.29 dropped it) and `mcp` is pinned below 2 (2.x renamed `FastMCP`).
 - A rotated Google client secret no longer destroys saved tokens: refresh uses the secret from the current client file, and a rejected client keeps the token with a clear error.
 - Running a command could open several browser sign-ins at once (one per account) and save a token under the wrong account name.

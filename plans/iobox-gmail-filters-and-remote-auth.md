@@ -2,7 +2,7 @@
 
 **For:** an agent working in the iobox repo (`~/Projects/iobox`).
 **From:** the good-news project (`~/Projects/news`), which reads newsletters through iobox in readonly mode.
-**Status:** built in 0.8.0 (commit `88a1e35`); live acceptance and the release tag are still open — see
+**Status:** built in 0.8.0 (commit `88a1e35`); released as `v0.8.0`; the manual filter/poll run is still open — see
 [Progress](#progress). iobox's own CLAUDE.md, invariants and version policy apply; where this file
 disagrees with them, they win and this file should be updated.
 
@@ -19,8 +19,8 @@ disagrees with them, they win and this file should be updated.
 | Unit tests, `make check` green | done (`test_gmail_filters`, `test_history_sync`, `test_headless_login`, MCP/CLI tests) |
 | Manual run on a real account (steps 1–5 below) | **not recorded** — no live scenarios for filters/poll in `tests/live/` |
 | `space login` completed on an SSH-only host | done 2026-12-07 (readonly tokens for good-news created over SSH) |
-| CHANGELOG entry | done (0.8.0 section still headed "Unreleased") |
-| Release tag good-news can pin | **open** — no `v0.8.0` tag yet |
+| CHANGELOG entry | done |
+| Release tag good-news can pin | done — `v0.8.0` |
 
 ## Why
 

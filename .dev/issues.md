@@ -4,7 +4,7 @@ Findings from the full code review on 2026-10-31 (six parallel reviewers, findin
 
 Locations in the review tables are as of 0.7: `cli.py` is now the `cli/` package and `mcp_server.py` the `mcp_server/` package; legacy single-account code they mention was removed in 0.8.
 
-**Reconciled 2026-12-07** against 0.8.0 (`88a1e35`): everything from the review is fixed; open items are FU-15, FU-17, FU-18 and FU-19 below.
+**Reconciled 2026-12-07** against 0.8.0 (`88a1e35`): everything from the review is fixed; open items are FU-15, FU-17 and FU-18 below.
 
 **Status:** `open` · `in-progress` · `fixed` (commit) · `wontfix` (reason) · `deferred` (reason)
 **Severity:** `crit` · `high` · `med` · `low`
@@ -169,7 +169,7 @@ Packages own disjoint files so they can run in parallel. Cross-cutting items are
 | FU-16 | low | `google/_retrieval.get_thread_content` | Thread fetches never resolve label IDs to names (raw `Label_123`) | fixed (82b3036) |
 | FU-17 | low | `docs/overrides/` | Theme overrides copied from mkdocs-shadcn 0.10.2; 0.10.7+ removed `components/sidebar_item.html` and 0.12 changed `seo.html`/404 rendering. Pinned to 0.10.2 — update overrides, then unpin | open |
 | FU-18 | med | `tests/live/` | Gmail filters and `email poll --label-added` have unit tests only; the plan's manual acceptance steps 1–5 aren't recorded and the live suite has no scenarios for them (SSH sign-in verified by hand 2026-12-07) | open |
-| FU-19 | low | release | 0.8.0 is in `pyproject.toml` and committed, but CHANGELOG still says "Unreleased" and there is no `v0.8.0` tag (good-news needs one to pin) | open |
+| FU-19 | low | release | 0.8.0 is in `pyproject.toml` and committed, but CHANGELOG still says "Unreleased" and there is no `v0.8.0` tag (good-news needs one to pin) | fixed (v0.8.0) |
 | FU-20 | low | `o365/calendar.py` `list_events` / `_to_local_dt` | Date-only `before` becomes local midnight at the *start* of that day, so the day is excluded; Google (`_to_rfc3339(end=True)`) and the docs treat it as inclusive | fixed (fd92792) |
 | FU-21 | low | `cli/_space.py` `space add` | `--drive` is rejected for o365 accounts, so `OneDriveProvider` (which `Workspace.from_config` builds) can only be enabled by editing the space TOML | fixed (0e5b4b0) |
 | FU-15 | med | O365 providers | Live-tenant checks: KQL quoting/`hasAttachments:`, `any()` filters vs InefficientFilter, draft ImmutableId after send, public-client app setup, granted-scope format, calendarView `$orderby`, `permanentDelete`; `parentFolderId ne` filters, `$select` with `$search`, attachment-list `$select`, upload sessions, `Retry-After` in `$batch` sub-responses | open (needs M365 dev tenant) |
