@@ -72,7 +72,7 @@ Workspace-only. The single-account mode (`CREDENTIALS_DIR` / `IOBOX_ACCOUNT` / `
 
 **Fixes**
 - Outlook calendar listing left out the `--before` day; a date-only `before` is now inclusive, as on Google.
-- Fresh installs crashed on import: `click` is now a declared dependency (Typer 0.29 dropped it) and `mcp` is pinned below 2 (2.x renamed `FastMCP`).
+- Fresh installs crashed on import: the CLI now uses Typer's own API (Typer 0.29 bundles its own Click; `typer>=0.29` is required) and `mcp` is pinned below 2 (2.x renamed `FastMCP`). With Typer 0.29 a usage error could also hide the access-mode error for `--help` on a blocked command.
 - A rotated Google client secret no longer destroys saved tokens: refresh uses the secret from the current client file, and a rejected client keeps the token with a clear error.
 - Running a command could open several browser sign-ins at once (one per account) and save a token under the wrong account name.
 - `email draft list` crashed on Gmail (draft summaries lacked `message_id`).

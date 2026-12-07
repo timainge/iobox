@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, NoReturn
 
-import click
 import typer
 from typer.core import TyperGroup
 
@@ -25,7 +24,7 @@ class HelpFirstGroup(TyperGroup):
     applies.
     """
 
-    def invoke(self, ctx: click.Context) -> Any:
+    def invoke(self, ctx: typer.Context) -> Any:  # type: ignore[override]
         args = [*getattr(ctx, "_protected_args", []), *ctx.args]
         if any(arg in ctx.help_option_names for arg in args):
             try:
@@ -33,9 +32,9 @@ class HelpFirstGroup(TyperGroup):
                 if cmd is not None:
                     with cmd.make_context(cmd_name, rest, parent=ctx):
                         pass
-            except click.exceptions.Exit:
+            except typer.Exit:
                 raise  # help was printed
-            except click.ClickException:
+            except typer.TyperException:
                 pass  # not a help request after all; let normal handling report it
         return super().invoke(ctx)
 
@@ -46,13 +45,13 @@ def fail(message: str) -> NoReturn:
     raise typer.Exit(code=1)
 
 
-def root_obj(ctx: click.Context) -> dict[str, Any]:
+def root_obj(ctx: typer.Context) -> dict[str, Any]:
     """The dict the root callback stores (``mode``, ``space``)."""
     obj = ctx.find_root().obj
     return obj if isinstance(obj, dict) else {}
 
 
-def global_mode(ctx: click.Context) -> AccessMode:
+def global_mode(ctx: typer.Context) -> AccessMode:
     mode = root_obj(ctx).get("mode")
     return mode if isinstance(mode, AccessMode) else AccessMode.standard
 
@@ -77,7 +76,7 @@ def gate(ctx: typer.Context, group: str) -> None:
         enforce_mode(f"{group} {sub}", global_mode(ctx))
 
 
-def get_workspace(ctx: click.Context) -> Workspace:
+def get_workspace(ctx: typer.Context) -> Workspace:
     """Load the workspace chosen with ``--space`` (or the active one)."""
     try:
         return load_workspace(root_obj(ctx).get("space"))

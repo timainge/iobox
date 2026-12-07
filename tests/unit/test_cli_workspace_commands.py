@@ -224,7 +224,8 @@ class TestFilesListCommand:
         with patch("iobox.cli._common.load_workspace", return_value=ws):
             result = runner.invoke(app, ["files", "list"])
         assert result.exit_code != 0
-        assert "QUERY" in result.output
+        # Typer 0.29 prints the argument as "{query}", older versions as "QUERY".
+        assert "query" in result.output.lower()
 
     def test_files_list_with_query(self) -> None:
         ws = _make_ws(files=[_mock_file(name="Q4 report.pdf")])

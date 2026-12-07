@@ -81,7 +81,6 @@ def _enum_value(value: Any) -> str:
     return str(getattr(value, "value", value) or "")
 
 
-
 def _is_date_only(value: object) -> bool:
     """True for a ``date`` or a ``YYYY-MM-DD`` string (no time part)."""
     if isinstance(value, datetime):
@@ -89,6 +88,7 @@ def _is_date_only(value: object) -> bool:
     if isinstance(value, date):
         return True
     return isinstance(value, str) and len(value.strip()) == 10
+
 
 class OutlookCalendarProvider(CalendarProvider):
     """CalendarProvider for Microsoft 365 via python-o365."""
